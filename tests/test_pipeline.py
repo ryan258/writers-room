@@ -12,6 +12,7 @@ from lib.artifacts import (
     extract_markdown_title,
     slugify_filename,
 )
+from lib.agents import AgentResult
 import lib.pipeline as pipeline_module
 
 
@@ -159,14 +160,14 @@ def _install_fake_agent(monkeypatch, *, fail_slugs: set[str] | None = None):
             log.record(self.name)
             try:
                 if self.name == "Pipeline Editor":
-                    return _status_json_payload()
+                    return AgentResult.success(_status_json_payload())
                 # Marketing agent: name is "Marketing/<display>"
                 if self.name.startswith("Marketing/"):
                     for slug, spec in pipeline_module._SPEC_BY_SLUG.items():
                         if self.name == f"Marketing/{spec.name}":
                             if slug in fail_slugs:
                                 raise RuntimeError(f"boom {slug}")
-                            return f"{spec.name} copy for draft."
+                            return AgentResult.success(f"{spec.name} copy for draft.")
                     raise AssertionError(f"Unknown marketing agent: {self.name}")
                 raise AssertionError(f"Unexpected agent name: {self.name}")
             finally:

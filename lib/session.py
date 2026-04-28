@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
 
 from .story_state import StoryStateManager
-from .agents import Agent, coerce_agent_result
+from .agents import Agent
 from .artifacts import build_artifact_paths, extract_markdown_title
 from .config import RuntimeConfig
 from .custom_agents import CustomAgentManager
@@ -328,222 +328,226 @@ class SessionOrchestrator:
             self._persist_session_artifacts()
             self.emit(SessionEvent.SESSION_COMPLETED, self._get_session_summary())
 
-    def _build_story_state_payload(self, state=None):
-         if state is None and self.story_manager:
-             state = self.story_manager.get_state()
-         if state is None:
-             return None
+    def build_story_state_payload(self, state=None):
+        """Return the JSON-serializable story state for emit/HTTP consumers.
 
-         payload = state.to_dict()
-         payload['story_needs'] = [] if is_dnd_mode(state.mode) else state.get_story_needs()
-         return payload
+        Resolves ``state`` from ``self.story_manager`` when omitted, returns
+        ``None`` if no state is available, and suppresses ``story_needs`` in
+        D&D mode where the field is not meaningful.
+        """
+        if state is None and self.story_manager:
+            state = self.story_manager.get_state()
+        if state is None:
+            return None
+
+        payload = state.to_dict()
+        payload['story_needs'] = [] if is_dnd_mode(state.mode) else state.get_story_needs()
+        return payload
 
     def _run_round(self, round_num, total_rounds):
-         state = self.story_manager.get_state()
-         self.emit(SessionEvent.STORY_STATE_UPDATE, {
-             'round': round_num,
-             'state': self._build_story_state_payload(state)
-         })
-         
-         self.emit(SessionEvent.ROUND_STARTED, {'round': round_num, 'total': total_rounds})
-         
-         # Agents turn
-         successful_turns = 0
-         for agent_info in self.agents:
-             if self.stop_event.is_set(): return
-             
-             agent = agent_info['agent']
-             name = agent_info['name']
-             color = agent_info['color']
-             
-             self.emit(SessionEvent.AGENT_THINKING, {'agent': name, 'color': color})
-             
-             if is_dnd_mode(self.story_manager.state.mode):
-                 story_context = build_dnd_story_context(
-                     self.story_manager,
-                     self.conversation_history,
-                     name,
-                     round_num,
-                 )
-                 response = generate_dnd_turn(
-                     agent,
-                     self.conversation_history,
-                     story_context,
-                     name,
-                 )
-             else:
-                 story_context = self.story_manager.state.to_prompt_context()
-                 response = generate_story_turn(
-                     agent,
-                     self.conversation_history,
-                     story_context,
-                     name,
-                 )
+        state = self.story_manager.get_state()
+        self.emit(SessionEvent.STORY_STATE_UPDATE, {
+            'round': round_num,
+            'state': self.build_story_state_payload(state)
+        })
+        
+        self.emit(SessionEvent.ROUND_STARTED, {'round': round_num, 'total': total_rounds})
+        
+        # Agents turn
+        successful_turns = 0
+        for agent_info in self.agents:
+            if self.stop_event.is_set(): return
+            
+            agent = agent_info['agent']
+            name = agent_info['name']
+            color = agent_info['color']
+            
+            self.emit(SessionEvent.AGENT_THINKING, {'agent': name, 'color': color})
+            
+            if is_dnd_mode(self.story_manager.state.mode):
+                story_context = build_dnd_story_context(
+                    self.story_manager,
+                    self.conversation_history,
+                    name,
+                    round_num,
+                )
+                response = generate_dnd_turn(
+                    agent,
+                    self.conversation_history,
+                    story_context,
+                    name,
+                )
+            else:
+                story_context = self.story_manager.state.to_prompt_context()
+                response = generate_story_turn(
+                    agent,
+                    self.conversation_history,
+                    story_context,
+                    name,
+                )
 
-             if not response.ok:
-                 self.emit(
-                     SessionEvent.ERROR,
-                     {
-                         'message': f"{name} failed during round {round_num}: {response.error}",
-                         'agent': name,
-                         'round': round_num,
-                     },
-                 )
-                 continue
+            if not response.ok:
+                self.emit(
+                    SessionEvent.ERROR,
+                    {
+                        'message': f"{name} failed during round {round_num}: {response.error}",
+                        'agent': name,
+                        'round': round_num,
+                    },
+                )
+                continue
 
-             content = response.content.strip()
-             if not content:
-                 self.emit(
-                     SessionEvent.ERROR,
-                     {
-                         'message': f"{name} returned empty content during round {round_num}",
-                         'agent': name,
-                         'round': round_num,
-                     },
-                 )
-                 continue
-             
-             successful_turns += 1
+            content = response.content.strip()
+            if not content:
+                self.emit(
+                    SessionEvent.ERROR,
+                    {
+                        'message': f"{name} returned empty content during round {round_num}",
+                        'agent': name,
+                        'round': round_num,
+                    },
+                )
+                continue
+            
+            successful_turns += 1
 
-             self.story_manager.process_contribution(content, name, round_num)
-             
-             self.conversation_history.append({
-                 "role": "assistant",
-                 "content": content,
-                 "name": name,
-                 "round": round_num,
-             })
-             
-             audio_data = None
-             if self.voice_enabled:
-                 try:
-                     audio_data = generate_agent_audio(
-                         content,
-                         name,
-                         voice_id_override=agent_info.get('voice_id')
-                     )
-                 except Exception:
-                     pass
-                     
-             self.emit(SessionEvent.AGENT_RESPONSE, {
-                 'agent': name,
-                 'response': content,
-                 'color': color,
-                 'round': round_num,
-                 'audio': audio_data[0] if audio_data else None,
-                 'audio_mime': audio_data[1] if audio_data else None
-             })
-             
-         # Producer turn
-         if self.producer:
-             if successful_turns:
-                 self._run_producer_turn(round_num)
-             else:
-                 self.emit(
-                     SessionEvent.ERROR,
-                     {
-                         'message': f"Skipping Producer for round {round_num}: no successful agent turns to score.",
-                         'round': round_num,
-                     },
-                 )
-             
-         self.emit(SessionEvent.ROUND_COMPLETED, {'round': round_num})
+            self.story_manager.process_contribution(content, name, round_num)
+            
+            self.conversation_history.append({
+                "role": "assistant",
+                "content": content,
+                "name": name,
+                "round": round_num,
+            })
+            
+            audio_data = None
+            if self.voice_enabled:
+                try:
+                    audio_data = generate_agent_audio(
+                        content,
+                        name,
+                        voice_id_override=agent_info.get('voice_id')
+                    )
+                except Exception:
+                    pass
+                    
+            self.emit(SessionEvent.AGENT_RESPONSE, {
+                'agent': name,
+                'response': content,
+                'color': color,
+                'round': round_num,
+                'audio': audio_data[0] if audio_data else None,
+                'audio_mime': audio_data[1] if audio_data else None
+            })
+            
+        # Producer turn
+        if self.producer:
+            if successful_turns:
+                self._run_producer_turn(round_num)
+            else:
+                self.emit(
+                    SessionEvent.ERROR,
+                    {
+                        'message': f"Skipping Producer for round {round_num}: no successful agent turns to score.",
+                        'round': round_num,
+                    },
+                )
+            
+        self.emit(SessionEvent.ROUND_COMPLETED, {'round': round_num})
 
     def _run_producer_turn(self, round_num):
-         self.emit(SessionEvent.PRODUCER_THINKING, {'round': round_num})
-         
-         round_context = []
-         for msg in self.conversation_history:
-             if msg['role'] == 'assistant' and 'name' in msg:
-                 new_msg = msg.copy()
-                 new_msg['content'] = f"{msg['name']}: {msg['content']}"
-                 round_context.append(new_msg)
-             else:
-                 round_context.append(msg)
-                 
-         agent_names = [a['name'] for a in self.agents]
-         agent_names_str = ", ".join(agent_names)
-         mode_criteria = get_producer_mode_criteria(self.config.get('mode', 'horror'))
-         
-         score_example = ", ".join(f'"{n}": 7' for n in agent_names[:2]) + ", ..."
-         round_context.append({
-             "role": "user",
-             "content": (
-                 f"Judge round {round_num}. Score these writers: [{agent_names_str}].\n"
-                 f"Mode-specific criteria: {mode_criteria}\n"
-                 f'Reply as JSON: {{"assessment": "2-3 sentence overview", "scores": {{{score_example}}}}}'
-             ),
-         })
+        self.emit(SessionEvent.PRODUCER_THINKING, {'round': round_num})
+        
+        round_context = []
+        for msg in self.conversation_history:
+            if msg['role'] == 'assistant' and 'name' in msg:
+                new_msg = msg.copy()
+                new_msg['content'] = f"{msg['name']}: {msg['content']}"
+                round_context.append(new_msg)
+            else:
+                round_context.append(msg)
+                
+        agent_names = [a['name'] for a in self.agents]
+        agent_names_str = ", ".join(agent_names)
+        mode_criteria = get_producer_mode_criteria(self.config.get('mode', 'horror'))
+        
+        score_example = ", ".join(f'"{n}": 7' for n in agent_names[:2]) + ", ..."
+        round_context.append({
+            "role": "user",
+            "content": (
+                f"Judge round {round_num}. Score these writers: [{agent_names_str}].\n"
+                f"Mode-specific criteria: {mode_criteria}\n"
+                f'Reply as JSON: {{"assessment": "2-3 sentence overview", "scores": {{{score_example}}}}}'
+            ),
+        })
 
-         producer_story_context = self.story_manager.get_producer_context()
-         producer_result = coerce_agent_result(
-             self.producer.generate_response(
-                 round_context,
-                 story_context=producer_story_context
-             )
-         )
-         if not producer_result.ok:
-             self.emit(
-                 SessionEvent.ERROR,
-                 {
-                     'message': f"The Producer failed during round {round_num}: {producer_result.error}",
-                     'agent': "The Producer",
-                     'round': round_num,
-                 },
-             )
-             return
+        producer_story_context = self.story_manager.get_producer_context()
+        producer_result = self.producer.generate_response(
+            round_context,
+            story_context=producer_story_context
+        )
+        if not producer_result.ok:
+            self.emit(
+                SessionEvent.ERROR,
+                {
+                    'message': f"The Producer failed during round {round_num}: {producer_result.error}",
+                    'agent': "The Producer",
+                    'round': round_num,
+                },
+            )
+            return
 
-         producer_response = producer_result.content.strip()
-         if not producer_response:
-             self.emit(
-                 SessionEvent.ERROR,
-                 {
-                     'message': f"The Producer returned empty content during round {round_num}",
-                     'agent': "The Producer",
-                     'round': round_num,
-                 },
-             )
-             return
+        producer_response = producer_result.content.strip()
+        if not producer_response:
+            self.emit(
+                SessionEvent.ERROR,
+                {
+                    'message': f"The Producer returned empty content during round {round_num}",
+                    'agent': "The Producer",
+                    'round': round_num,
+                },
+            )
+            return
 
-         # Try structured JSON first, fall back to regex parsing
-         round_scores = self._parse_producer_json(producer_response, agent_names)
-         if not round_scores:
-             round_scores = parse_producer_scores(producer_response, agent_names)
-         for agent_name, score in round_scores.items():
+        # Try structured JSON first, fall back to regex parsing
+        round_scores = self._parse_producer_json(producer_response, agent_names)
+        if not round_scores:
+            round_scores = parse_producer_scores(producer_response, agent_names)
+        for agent_name, score in round_scores.items():
             if agent_name in self.agent_scores:
                 self.agent_scores[agent_name].append(score)
 
-         # Extract a display-friendly string from JSON or use the raw response
-         display_response = producer_response
-         parsed = Agent.parse_json_response(producer_response)
-         if parsed and "assessment" in parsed:
-             assessment = parsed["assessment"]
-             score_lines = [f"{n}: {s}/10" for n, s in round_scores.items()]
-             display_response = f"{assessment}\n\n" + "\n".join(score_lines)
+        # Extract a display-friendly string from JSON or use the raw response
+        display_response = producer_response
+        parsed = Agent.parse_json_response(producer_response)
+        if parsed and "assessment" in parsed:
+            assessment = parsed["assessment"]
+            score_lines = [f"{n}: {s}/10" for n, s in round_scores.items()]
+            display_response = f"{assessment}\n\n" + "\n".join(score_lines)
 
-         # Calculate leaderboard
-         leaderboard = self._calculate_leaderboard()
+        # Calculate leaderboard
+        leaderboard = self._calculate_leaderboard()
 
-         producer_audio = None
-         if self.voice_enabled:
-             try:
+        producer_audio = None
+        if self.voice_enabled:
+            try:
                 producer_audio = generate_agent_audio(display_response, "The Producer")
-             except Exception:
+            except Exception:
                 pass
 
-         self.emit(SessionEvent.PRODUCER_VERDICT, {
-             'response': display_response,
-             'scores': round_scores,
-             'leaderboard': leaderboard,
-             'round': round_num,
-             'audio': producer_audio[0] if producer_audio else None,
-             'audio_mime': producer_audio[1] if producer_audio else None
-         })
-         self.producer_feedback.append({
-             'round': round_num,
-             'response': display_response,
-             'scores': round_scores,
-         })
+        self.emit(SessionEvent.PRODUCER_VERDICT, {
+            'response': display_response,
+            'scores': round_scores,
+            'leaderboard': leaderboard,
+            'round': round_num,
+            'audio': producer_audio[0] if producer_audio else None,
+            'audio_mime': producer_audio[1] if producer_audio else None
+        })
+        self.producer_feedback.append({
+            'round': round_num,
+            'response': display_response,
+            'scores': round_scores,
+        })
 
     @staticmethod
     def _parse_producer_json(raw: str, agent_names: List[str]) -> Optional[Dict[str, int]]:
@@ -562,34 +566,34 @@ class SessionOrchestrator:
         return scores if scores else None
 
     def _calculate_leaderboard(self):
-         leaderboard = []
-         for agent_name, scores in self.agent_scores.items():
-             if scores:
-                 avg_score = sum(scores) / len(scores)
-                 leaderboard.append({
-                     'name': agent_name,
-                     'average': round(avg_score, 1),
-                     'scores': scores,
-                     'total_rounds': len(scores)
-                 })
-         leaderboard.sort(key=lambda x: x['average'], reverse=True)
-         return leaderboard
+        leaderboard = []
+        for agent_name, scores in self.agent_scores.items():
+            if scores:
+                avg_score = sum(scores) / len(scores)
+                leaderboard.append({
+                    'name': agent_name,
+                    'average': round(avg_score, 1),
+                    'scores': scores,
+                    'total_rounds': len(scores)
+                })
+        leaderboard.sort(key=lambda x: x['average'], reverse=True)
+        return leaderboard
 
     def _get_agent_roster_payload(self) -> List[Dict[str, str]]:
-         return [
-             {
-                 'name': agent['name'],
-                 'color': agent['color'],
-                 'specialty': agent.get('specialty', ''),
-             }
-             for agent in self.agents
-         ]
+        return [
+            {
+                'name': agent['name'],
+                'color': agent['color'],
+                'specialty': agent.get('specialty', ''),
+            }
+            for agent in self.agents
+        ]
 
     def _finalize_session(self):
-         # Generate the optional final draft before the artifact persistence step
-         # in ``finally`` so transcript/brief saving is not responsible for
-         # triggering long-running editor work.
-         self.final_draft_markdown = self._maybe_generate_final_draft()
+        # Generate the optional final draft before the artifact persistence step
+        # in ``finally`` so transcript/brief saving is not responsible for
+        # triggering long-running editor work.
+        self.final_draft_markdown = self._maybe_generate_final_draft()
 
     def _persist_session_artifacts(self) -> None:
         """Generate and persist transcript, brief, final draft, and pipeline."""
@@ -753,7 +757,7 @@ class SessionOrchestrator:
         leaderboard = self._calculate_leaderboard()
         winner = leaderboard[0] if leaderboard else None
         worst = leaderboard[-1] if len(leaderboard) > 1 and self.config.get('fire_worst', False) else None
-        final_state = self._build_story_state_payload()
+        final_state = self.build_story_state_payload()
 
         return {
             'leaderboard': leaderboard,

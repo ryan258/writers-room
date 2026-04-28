@@ -40,7 +40,7 @@ def test_session_orchestrator_emits_completion_and_saves_transcript(monkeypatch,
             self.name = name
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} writes a blood-soaked beat."
+            return AgentResult.success(f"{self.name} writes a blood-soaked beat.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -88,7 +88,7 @@ def test_session_orchestrator_builds_dnd_roster(monkeypatch):
             self.system_prompt = kwargs["system_prompt"]
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} takes a turn."
+            return AgentResult.success(f"{self.name} takes a turn.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
 
@@ -136,12 +136,12 @@ def test_session_orchestrator_cleans_dnd_prompt_leakage(monkeypatch, tmp_path):
 
         def generate_response(self, context, story_context=None):
             if self.name == "Dungeon Master":
-                return (
+                return AgentResult.success(
                     'We need to produce DM turn. Let\'s craft: "The mirror ball jerks once, '
                     'spraying green light across a ring of skates that keep moving without feet. '
                     'The DJ booth counts backward from thirteen. What do you do?"'
                 )
-            return (
+            return AgentResult.success(
                 'Speak only as a player. "I move on the booth now, using the rink rails as cover '
                 'before that countdown finishes."'
             )
@@ -190,7 +190,7 @@ def test_session_orchestrator_quarantines_failed_agent_turn(monkeypatch, tmp_pat
         def generate_response(self, context, story_context=None):
             if self.name == "Stephen King":
                 return AgentResult.failure("provider unavailable")
-            return f"{self.name} advances the scene."
+            return AgentResult.success(f"{self.name} advances the scene.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -243,7 +243,7 @@ def test_session_orchestrator_skips_failed_producer_verdict(monkeypatch, tmp_pat
         def generate_response(self, context, story_context=None):
             if self.name == "The Producer":
                 return AgentResult.failure("provider unavailable")
-            return f"{self.name} contributes a clean beat."
+            return AgentResult.success(f"{self.name} contributes a clean beat.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -288,7 +288,7 @@ def test_session_resume_continues_from_correct_round(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} contributes."
+            return AgentResult.success(f"{self.name} contributes.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -404,7 +404,7 @@ def test_final_draft_off_by_default(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} writes a line."
+            return AgentResult.success(f"{self.name} writes a line.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -468,7 +468,7 @@ def test_final_draft_produces_markdown_and_file(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} contributes a beat."
+            return AgentResult.success(f"{self.name} contributes a beat.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -554,7 +554,7 @@ def test_final_draft_disabled_for_dnd(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} takes a turn."
+            return AgentResult.success(f"{self.name} takes a turn.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -612,7 +612,7 @@ def test_final_draft_failure_graceful(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} writes a line."
+            return AgentResult.success(f"{self.name} writes a line.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -679,7 +679,7 @@ def test_brief_render_failure_emits_error_and_session_still_completes(monkeypatc
             self.name = name
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} writes a line."
+            return AgentResult.success(f"{self.name} writes a line.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -729,7 +729,7 @@ def test_session_orchestrator_producer_prompt_matches_structured_output(monkeypa
             self.response_format = kwargs.get("response_format")
 
         def generate_response(self, context, story_context=None):
-            return f"{self.name} contributes."
+            return AgentResult.success(f"{self.name} contributes.")
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
 

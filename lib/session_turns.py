@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .agents import AgentResult, coerce_agent_result
+from .agents import AgentResult
 
 
 GENERAL_META_MARKERS = (
@@ -284,9 +284,7 @@ def generate_dnd_turn(
     """Generate a D&D turn with cleanup, retry, and fallback protection."""
     clean_history = build_clean_dnd_history(conversation_history)
 
-    response = coerce_agent_result(
-        agent.generate_response(clean_history, story_context=story_context)
-    )
+    response = agent.generate_response(clean_history, story_context=story_context)
     if not response.ok:
         return response
 
@@ -303,9 +301,7 @@ def generate_dnd_turn(
             ),
         }
     ]
-    retry = coerce_agent_result(
-        agent.generate_response(correction, story_context=story_context)
-    )
+    retry = agent.generate_response(correction, story_context=story_context)
     if not retry.ok:
         return retry
 
@@ -323,9 +319,7 @@ def generate_story_turn(
     display_name: str,
 ) -> AgentResult:
     """Generate a fiction turn and strip out any prompt leakage before display."""
-    response = coerce_agent_result(
-        agent.generate_response(conversation_history, story_context=story_context)
-    )
+    response = agent.generate_response(conversation_history, story_context=story_context)
     if not response.ok:
         return response
 
@@ -342,9 +336,7 @@ def generate_story_turn(
             ),
         }
     ]
-    retry = coerce_agent_result(
-        agent.generate_response(correction, story_context=story_context)
-    )
+    retry = agent.generate_response(correction, story_context=story_context)
     if not retry.ok:
         return retry
 

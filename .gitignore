@@ -1,9 +1,11 @@
 # Environment
 .env
 venv/
+.venv/
 env/
 *.pyc
 __pycache__/
+.requirements_installed
 
 # Transcripts (optional - uncomment if you don't want to commit them)
 transcripts/

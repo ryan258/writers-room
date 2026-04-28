@@ -722,7 +722,7 @@ async def get_status(request: Request):
     orch = snapshot.get("orchestrator") if snapshot else None
     if orch:
         if orch.story_manager:
-            story_state = orch._build_story_state_payload()
+            story_state = orch.build_story_state_payload()
         config = orch.config
         agent_roster = [
             {

@@ -5,11 +5,27 @@ Each agent has a unique personality defined by its system prompt.
 
 from dataclasses import dataclass
 import json
+import re
 import time
-from openai import OpenAI
+from openai import (
+    APIConnectionError,
+    APITimeoutError,
+    InternalServerError,
+    OpenAI,
+    RateLimitError,
+)
 from typing import Any, Optional
 
 from .config import RuntimeConfig
+
+
+_ELLIPSIS_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_RETRYABLE_ERRORS = (
+    RateLimitError,
+    APIConnectionError,
+    APITimeoutError,
+    InternalServerError,
+)
 
 
 @dataclass(frozen=True)
@@ -29,16 +45,6 @@ class AgentResult:
         return cls(ok=False, error=error)
 
 
-def coerce_agent_result(value: Any) -> AgentResult:
-    """Normalize legacy string test doubles into the structured result shape."""
-    # TODO: Drop this once all test doubles and callsites return AgentResult.
-    if isinstance(value, AgentResult):
-        return value
-    if value is None:
-        return AgentResult.success("")
-    return AgentResult.success(str(value))
-
-
 class Agent:
     """An AI agent with a specific personality and model."""
 
@@ -47,12 +53,12 @@ class Agent:
         name: str,
         model: str,
         system_prompt: str,
+        runtime_config: RuntimeConfig,
         temperature: float = 0.9,
         max_tokens: int = 300,
         window_size: int = 15,
         response_format: Optional[dict[str, Any]] = None,
         json_key: Optional[str] = None,
-        runtime_config: Optional[RuntimeConfig] = None,
     ):
         """
         Initialize an AI agent.
@@ -75,8 +81,6 @@ class Agent:
         self.window_size = window_size
         self.response_format = response_format
         self.json_key = json_key
-        if runtime_config is None:
-            raise ValueError("Agent requires a RuntimeConfig")
         self.runtime_config = runtime_config
 
         # Initialize OpenAI client pointing to OpenRouter
@@ -168,7 +172,10 @@ class Agent:
                     create_kwargs["response_format"] = self.response_format
 
                 response = self.client.chat.completions.create(**create_kwargs)
-                raw_response = response.choices[0].message.content.strip()
+                raw_message = response.choices[0].message.content
+                if raw_message is None:
+                    return AgentResult.failure(f"{self.name} returned no content")
+                raw_response = raw_message.strip()
 
                 # If structured output was requested, try to extract the target key
                 if self.response_format and self.json_key:
@@ -179,26 +186,21 @@ class Agent:
                 # POST-PROCESSING: Remove any echoed context
                 # If the response starts with "..." it's likely echoing truncated context
                 if raw_response.startswith("..."):
-                    import re
-                    sentences = re.split(r'(?<=[.!?])\s+', raw_response)
+                    sentences = _ELLIPSIS_SENTENCE_SPLIT.split(raw_response)
                     if len(sentences) > 1:
                         return AgentResult.success(sentences[-1])
 
                 return AgentResult.success(raw_response)
 
+            except _RETRYABLE_ERRORS as e:
+                if attempt < max_retries - 1:
+                    sleep_time = 5 * (2 ** attempt)  # 5, 10, 20 seconds
+                    print(f"    [Retrying {self.name} after {type(e).__name__}... waiting {sleep_time}s]")
+                    time.sleep(sleep_time)
+                    continue
+                return AgentResult.failure(f"{self.name} failed to respond - {e}")
             except Exception as e:
-                error_str = str(e)
-                # Check for rate limit or other transient errors
-                if "429" in error_str or "Rate limit" in error_str:
-                    if attempt < max_retries - 1:
-                        sleep_time = 5 * (2 ** attempt)  # Exponential backoff: 5, 10, 20 seconds
-                        print(f"    [Adjusting frequency for {self.name}... waiting {sleep_time}s]")
-                        time.sleep(sleep_time)
-                        continue
-
-                # If we're out of retries or it's a different error, return the error message
-                if attempt == max_retries - 1:
-                    return AgentResult.failure(f"{self.name} failed to respond - {error_str}")
+                return AgentResult.failure(f"{self.name} failed to respond - {e}")
 
         return AgentResult.failure(f"{self.name} failed to respond")
 

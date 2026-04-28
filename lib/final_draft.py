@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional
 
-from .agents import Agent, coerce_agent_result
+from .agents import Agent
 from .config import RuntimeConfig
 from .personalities import (
     DEFAULT_MODEL,
@@ -108,10 +108,8 @@ def generate_final_draft(
             transcript=transcript,
             stage="structural",
         )
-        structural_result = coerce_agent_result(
-            structural_agent.generate_response(
-                [{"role": "user", "content": structural_task}]
-            )
+        structural_result = structural_agent.generate_response(
+            [{"role": "user", "content": structural_task}]
         )
     except Exception as exc:  # pragma: no cover - defensive
         emit("error", {"message": f"Structural editor failed: {exc}"})
@@ -165,10 +163,8 @@ def generate_final_draft(
             stage="line",
             previous=structural_draft,
         )
-        line_result = coerce_agent_result(
-            line_agent.generate_response(
-                [{"role": "user", "content": line_task}]
-            )
+        line_result = line_agent.generate_response(
+            [{"role": "user", "content": line_task}]
         )
     except Exception as exc:  # pragma: no cover - defensive
         emit("error", {"message": f"Line editor failed: {exc}"})

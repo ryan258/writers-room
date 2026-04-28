@@ -32,7 +32,7 @@ import logging
 from pathlib import Path
 from typing import Any, Iterable
 
-from .agents import Agent, coerce_agent_result
+from .agents import Agent
 from .artifacts import (
     DEFAULT_PIPELINES_DIR,
     derive_pipeline_dirname_from_final_path,
@@ -369,10 +369,8 @@ def generate_status_data(
         response_format={"type": "json_object"},
         runtime_config=runtime_config,
     )
-    result = coerce_agent_result(
-        agent.generate_response(
-            [{"role": "user", "content": build_status_task(draft_markdown)}]
-        )
+    result = agent.generate_response(
+        [{"role": "user", "content": build_status_task(draft_markdown)}]
     )
     if not result.ok:
         raise ValueError(f"Pipeline editor failed: {result.error}")
@@ -466,9 +464,7 @@ def generate_marketing_asset(
     user_message = (
         f"{spec.instructions}\n\nDraft:\n{draft_markdown}"
     )
-    result = coerce_agent_result(
-        agent.generate_response([{"role": "user", "content": user_message}])
-    )
+    result = agent.generate_response([{"role": "user", "content": user_message}])
     if not result.ok:
         raise ValueError(f"Marketing asset '{spec.slug}' failed: {result.error}")
 

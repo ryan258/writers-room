@@ -212,10 +212,9 @@ def test_agent_requires_runtime_config():
             model="fake/model",
             system_prompt="Base prompt",
         )
-    except ValueError as exc:
-        assert str(exc) == "Agent requires a RuntimeConfig"
-    else:  # pragma: no cover - defensive
-        raise AssertionError("Expected Agent construction to fail without runtime config")
+    except TypeError:
+        return
+    raise AssertionError("Expected Agent construction to fail without runtime config")
 
 
 def test_generate_response_returns_structured_failure_on_exception():
