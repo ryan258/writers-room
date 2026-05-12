@@ -4,6 +4,7 @@ Session Orchestration for Writers Room.
 import threading
 import re
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Callable
 
@@ -33,7 +34,7 @@ try:
 except ImportError:
     VOICE_AVAILABLE = False
 
-class SessionEvent:
+class SessionEvent(str, Enum):
     SESSION_STARTED = "session_started"
     SESSION_RESUMED = "session_resumed"
     ROUND_STARTED = "round_started"
@@ -248,7 +249,7 @@ class SessionOrchestrator:
             
         producer = None
         if producer_enabled:
-             try:
+            try:
                 producer_prompt = (
                     PRODUCER
                     + "\n\nWhen structured output is requested, respond with a JSON object only."
@@ -266,12 +267,14 @@ class SessionOrchestrator:
                     response_format={"type": "json_object"},
                     runtime_config=self.runtime_config,
                 )
-             except Exception as e:
+            except Exception as e:
                 self.emit(SessionEvent.ERROR, {'message': f"Could not initialize Producer: {e}"})
                 producer = None
         return agents, producer
 
     def run_session(self, rounds: int):
+        if self.story_manager is None:
+            raise RuntimeError("call initialize() first")
         try:
             for round_num in range(1, rounds + 1):
                 if self.stop_event.is_set(): break
@@ -482,9 +485,13 @@ class SessionOrchestrator:
         })
 
         producer_story_context = self.story_manager.get_producer_context()
+        
+        # We bypass windowing/truncation for the Producer so it can assess the 
+        # entire conversation history with prefixes intact, rather than just the tail end.
         producer_result = self.producer.generate_response(
             round_context,
-            story_context=producer_story_context
+            story_context=producer_story_context,
+            bypass_windowing=True,
         )
         if not producer_result.ok:
             self.emit(
@@ -597,11 +604,6 @@ class SessionOrchestrator:
 
     def _persist_session_artifacts(self) -> None:
         """Generate and persist transcript, brief, final draft, and pipeline."""
-        self.transcript_path = None
-        self.brief_path = None
-        self.final_draft_path = None
-        self.pipeline_dir = None
-
         title = (
             extract_markdown_title(self.final_draft_markdown or "")
             or self.config.get("prompt")

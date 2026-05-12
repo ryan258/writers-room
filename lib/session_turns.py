@@ -63,7 +63,6 @@ DND_META_MARKERS = GENERAL_META_MARKERS + (
     # Chain-of-thought / reasoning leakage
     "the user is",
     "the user wants",
-    "the user ",
     "roleplay",
     "in-character",
     "recent table talk",

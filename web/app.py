@@ -5,7 +5,6 @@ FastAPI backend for real-time collaborative storytelling.
 """
 
 import asyncio
-import inspect
 import os
 import sys
 import threading
@@ -59,12 +58,10 @@ app = FastAPI(lifespan=lifespan)
 WEB_DIR = Path(__file__).resolve().parent
 app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))
-TEMPLATE_RESPONSE_REQUEST_FIRST = (
-    tuple(inspect.signature(Jinja2Templates.TemplateResponse).parameters)[1] == "request"
-)
 
 # CORS configuration
-origins_env = os.getenv("CORS_ORIGINS", "*")
+# Default to localhost for safety, allow override via env var
+origins_env = os.getenv("CORS_ORIGINS", "http://localhost:5001")
 origins = [o.strip() for o in origins_env.split(",") if o.strip()] if origins_env else ["*"]
 allow_all = "*" in origins
 app.add_middleware(
@@ -535,15 +532,11 @@ def emit_event(session_id: str, event: str, data: Dict[str, Any]) -> None:
 
 
 def render_template(request: Request, template_name: str, context: Optional[Dict[str, Any]] = None):
-    """Support both legacy and current Starlette TemplateResponse signatures."""
     template_context = {"request": request}
     if context:
         template_context.update(context)
 
-    if TEMPLATE_RESPONSE_REQUEST_FIRST:
-        return templates.TemplateResponse(request, template_name, template_context)
-
-    return templates.TemplateResponse(template_name, template_context)
+    return templates.TemplateResponse(request, template_name, template_context)
 
 
 def get_runtime_config() -> RuntimeConfig:

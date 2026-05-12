@@ -8,7 +8,7 @@ specialties, guidance, and visual identity.
 import json
 import os
 import uuid
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, fields
 from typing import Optional
 from pathlib import Path
 
@@ -119,7 +119,9 @@ OUTPUT ONLY YOUR NEW STORY CONTRIBUTION. No meta-commentary."""
     @classmethod
     def from_dict(cls, data: dict) -> 'CustomAgent':
         """Create an agent from a dictionary."""
-        return cls(**data)
+        valid_fields = {f.name for f in fields(cls)}
+        filtered_data = {k: v for k, v in data.items() if k in valid_fields}
+        return cls(**filtered_data)
 
 
 # =============================================================================
@@ -221,8 +223,10 @@ class CustomAgentManager:
                 continue
             try:
                 agent = CustomAgent.load(str(filepath))
+                self._cache[agent.id] = agent
                 agents.append(agent)
-            except Exception:
+            except Exception as e:
+                print(f"Warning: Failed to load agent {filepath}: {e}")
                 continue
 
         return sorted(agents, key=lambda a: a.name)
@@ -264,9 +268,26 @@ class CustomAgentManager:
         self.ensure_directory()
         agent.validate()
         normalized_name = agent.name.casefold()
-        for existing in self.list_agents():
+        
+        # Check cache first for duplicates
+        for existing in self._cache.values():
             if existing.id != agent.id and existing.name.casefold() == normalized_name:
                 raise ValueError(f"Agent name '{agent.name}' already exists.")
+                
+        # Only scan files that aren't in cache
+        for filepath in self.agents_dir.glob("*.json"):
+            if filepath.name.startswith("."): continue
+            agent_id = filepath.stem.split('_')[0]
+            if agent_id in self._cache: continue
+            try:
+                agent_disk = CustomAgent.load(str(filepath))
+                self._cache[agent_disk.id] = agent_disk
+            except Exception:
+                continue
+                
+            if agent_disk.id != agent.id and agent_disk.name.casefold() == normalized_name:
+                raise ValueError(f"Agent name '{agent.name}' already exists.")
+
         filepath = agent.save(self.agents_dir)
         self._cache[agent.id] = agent
         return filepath

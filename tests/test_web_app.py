@@ -1,6 +1,7 @@
 import os
 import importlib
 import importlib.util
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -37,6 +38,11 @@ def fresh_web_app_module(
         web_app_module,
         "manager",
         web_app_module.ConnectionManager(event_buffer_size=16),
+    )
+    monkeypatch.setattr(
+        web_app_module,
+        "custom_agent_manager",
+        CustomAgentManager(Path(tempfile.mkdtemp())),
     )
     return web_app_module
 

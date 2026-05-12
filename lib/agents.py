@@ -6,6 +6,7 @@ Each agent has a unique personality defined by its system prompt.
 from dataclasses import dataclass
 import json
 import re
+import threading
 import time
 from openai import (
     APIConnectionError,
@@ -17,15 +18,29 @@ from openai import (
 from typing import Any, Optional
 
 from .config import RuntimeConfig
-
-
 _ELLIPSIS_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
 _RETRYABLE_ERRORS = (
     RateLimitError,
     APIConnectionError,
     APITimeoutError,
     InternalServerError,
 )
+
+_shared_client: Optional[tuple[str, OpenAI]] = None
+_client_lock = threading.Lock()
+
+def _get_shared_client(api_key: str) -> OpenAI:
+    global _shared_client
+    with _client_lock:
+        if _shared_client is None or _shared_client[0] != api_key:
+            client = OpenAI(
+                base_url="https://openrouter.ai/api/v1",
+                api_key=api_key,
+            )
+            _shared_client = (api_key, client)
+        return _shared_client[1]
+
 
 
 @dataclass(frozen=True)
@@ -84,15 +99,13 @@ class Agent:
         self.runtime_config = runtime_config
 
         # Initialize OpenAI client pointing to OpenRouter
-        self.client = OpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=runtime_config.openrouter_api_key,
-        )
+        self.client = _get_shared_client(runtime_config.openrouter_api_key)
 
     def generate_response(
         self,
         context: list[dict],
         story_context: Optional[str] = None,
+        bypass_windowing: bool = False,
     ) -> AgentResult:
         """
         Generate a response based on conversation context.
@@ -111,35 +124,39 @@ class Agent:
         # to prevent table-talk contamination from causing role confusion.
         full_system_prompt = self.system_prompt
 
-        # PRESERVE ORIGINAL PROMPT: Always keep the first message (user's story prompt)
-        # Then apply sliding window to recent messages to maintain story context
-        # This ensures agents never lose track of what they're writing about
-        if len(context) > 0:
-            original_prompt = context[0]  # The user's initial request
-
-            # Take last N messages (not including original) to stay within token budget
-            # By default (15), this is enough for ~2 full rounds of 6 writers
-            if len(context) > self.window_size + 1:
-                recent_messages = context[-self.window_size:]
-            else:
-                recent_messages = context[1:]  # Everything except the original prompt
-
-            # Combine: original prompt + recent conversation
-            # Filter out duplicate if original_prompt somehow appears in recent_messages
-            recent_context = [original_prompt] + [msg for msg in recent_messages if msg.get("content") != original_prompt.get("content")]
+        if bypass_windowing:
+            safe_context = context
         else:
-            recent_context = context
-
-        # ULTRA-AGGRESSIVE TRUNCATION: Limit each message to 500 chars
-        # BUT: Don't truncate the original user prompt (keep it intact so context is clear)
-        safe_context = []
-        for i, msg in enumerate(recent_context):
-            content = msg.get("content", "")
-            # Keep first message (user prompt) intact, truncate the rest
-            if i > 0 and len(content) > 500:
-                # Keep only the end for story flow
-                content = "..." + content[-500:]
-            safe_context.append({"role": msg["role"], "content": content})
+            # PRESERVE ORIGINAL PROMPT: Always keep the first message (user's story prompt)
+            # Then apply sliding window to recent messages to maintain story context
+            # This ensures agents never lose track of what they're writing about
+            if len(context) > 0:
+                original_prompt = context[0]  # The user's initial request
+    
+                # Take last N messages (not including original) to stay within token budget
+                # By default (15), this is enough for ~2 full rounds of 6 writers
+                if len(context) > self.window_size + 1:
+                    recent_messages = context[-self.window_size:]
+                else:
+                    recent_messages = context[1:]  # Everything except the original prompt
+    
+                # Combine: original prompt + recent conversation
+                # Filter out duplicate if original_prompt somehow appears in recent_messages
+                recent_context = [original_prompt] + [msg for msg in recent_messages if msg is not original_prompt]
+            else:
+                recent_context = context
+    
+            # ULTRA-AGGRESSIVE TRUNCATION: Limit each message to 500 chars
+            # BUT: Don't truncate the original user prompt (keep it intact so context is clear)
+            safe_context = []
+            for i, msg in enumerate(recent_context):
+                content = msg.get("content", "")
+                # Keep first message (user prompt) intact, truncate the rest
+                if i > 0 and len(content) > 500:
+                    # Keep only the end for story flow
+                    content = "..." + content[-500:]
+                    
+                safe_context.append({"role": msg["role"], "content": content})
 
         # Build the full message list with proper system role for personality
         # System messages have higher priority and clearer separation from conversation
@@ -227,19 +244,3 @@ class Agent:
             pass
         return None
 
-    def update_system_prompt(self, new_prompt: str):
-        """Update the agent's system prompt dynamically."""
-        self.system_prompt = new_prompt
-
-    def get_agent_key(self) -> str:
-        """Get the agent key for looking up configs."""
-        name_to_key = {
-            "Rod Serling": "rod_serling",
-            "Stephen King": "stephen_king",
-            "H.P. Lovecraft": "hp_lovecraft",
-            "Jorge Luis Borges": "jorge_borges",
-            "Robert Stack": "robert_stack",
-            "RIP Tequila Bot": "marketing",
-            "The Producer": "producer"
-        }
-        return name_to_key.get(self.name, self.name.lower().replace(" ", "_"))

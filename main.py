@@ -139,6 +139,7 @@ class CliSessionSink:
         self.pending_story_state: dict[str, Any] | None = None
         self.latest_summary: dict[str, Any] | None = None
         self.error_messages: list[str] = []
+        self.had_fatal_error: bool = False
         self._handlers = {
             SessionEvent.SESSION_STARTED: self._on_session_started,
             SessionEvent.SESSION_RESUMED: self._on_session_resumed,
@@ -239,6 +240,8 @@ class CliSessionSink:
     def _on_error(self, payload: dict[str, Any]) -> None:
         message = payload.get("message", "Unknown error")
         self.error_messages.append(message)
+        if "agent" not in payload:
+            self.had_fatal_error = True
         print(f"{Fore.RED}ERROR: {message}")
 
 
@@ -502,7 +505,7 @@ def main():
     total_rounds = rounds
     print(f"\n{Fore.CYAN}Starting {rounds} rounds of collaborative storytelling...\n")
     orchestrator.run_session(rounds)
-    if sink.had_error:
+    if sink.had_fatal_error:
         sys.exit(1)
 
     print(f"\n{Fore.CYAN}{'=' * 60}")
