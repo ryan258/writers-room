@@ -17,7 +17,8 @@
 - ❌ Complex Auth (OAuth/JWT/User Accounts)
 
 ## 3. Versioning Constraints
-- Dependency definitions live exactly in `requirements.txt`.
+- `pyproject.toml` is the canonical dependency source for `uv` workflows.
+- `requirements.txt` is the fallback install surface and should mirror the runtime/dev packages that bare `pip` users need.
 - No strict version pinning across all packages unless patching a 0-day; instead prefer standard range minimums logic (e.g., `>=`).
 
 ## 4. Environment Variables

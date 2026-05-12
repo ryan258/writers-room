@@ -431,6 +431,21 @@ def test_start_api_forces_dnd_web_sessions_into_app_safe_config(monkeypatch):
     assert config["include_custom_agents"] is False
 
 
+def test_start_api_rejects_unknown_mode(monkeypatch):
+    web_app_module = fresh_web_app_module(monkeypatch)
+
+    with TestClient(web_app_module.app) as client:
+        response = client.post(
+            "/api/start",
+            json={
+                "prompt": "The engine room starts singing.",
+                "mode": "roguelike",
+            },
+        )
+
+    assert response.status_code == 422
+
+
 def test_websocket_event_ids_are_monotonic(monkeypatch):
     web_app_module = fresh_web_app_module(monkeypatch)
     session_id = create_session(web_app_module, active=True)

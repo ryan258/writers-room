@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from lib.agents import AgentResult
+from lib.events import EventSeverity
 import lib.session as session_module
 
 
@@ -279,6 +280,110 @@ def test_session_orchestrator_skips_failed_producer_verdict(monkeypatch, tmp_pat
         and "The Producer failed during round 1" in payload["message"]
         for event, payload in events
     )
+
+
+def test_session_orchestrator_completes_partial_producer_scores(monkeypatch, tmp_path):
+    class DummyAgent:
+        def __init__(self, name, **kwargs):
+            self.name = name
+
+        def generate_response(self, context, story_context=None, **kwargs):
+            if self.name == "The Producer":
+                return AgentResult.success(
+                    '{"assessment": "One clear winner.", "scores": {"Rod Serling": 9}}'
+                )
+            return AgentResult.success(f"{self.name} contributes a clean beat.")
+
+        @staticmethod
+        def parse_json_response(raw):
+            import json
+
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+
+    monkeypatch.setattr(session_module, "Agent", DummyAgent)
+    monkeypatch.setattr(
+        session_module,
+        "render_session_brief",
+        lambda **kwargs: str(tmp_path / "brief.html"),
+    )
+
+    events = []
+    orchestrator = session_module.SessionOrchestrator(
+        lambda event, payload: events.append((event, payload))
+    )
+    config = {
+        "mode": "horror",
+        "rounds": 1,
+        "temperature": 0.9,
+        "producer_enabled": True,
+        "voice_enabled": False,
+        "include_custom_agents": False,
+        "prompt": "The room tilts toward the drain.",
+        "transcript_dir": str(tmp_path),
+    }
+
+    orchestrator.initialize(config["prompt"], config)
+    orchestrator.run_session(1)
+
+    verdict = next(
+        payload
+        for event, payload in events
+        if event == session_module.SessionEvent.PRODUCER_VERDICT
+    )
+    roster_names = [agent["name"] for agent in orchestrator.agents]
+    assert set(verdict["scores"]) == set(roster_names)
+    assert verdict["scores"]["Rod Serling"] == 9
+    assert all(
+        verdict["scores"][name] == 5
+        for name in roster_names
+        if name != "Rod Serling"
+    )
+
+
+def test_run_session_marks_unhandled_round_failures_fatal(monkeypatch, tmp_path):
+    class DummyAgent:
+        def __init__(self, name, **kwargs):
+            self.name = name
+
+    monkeypatch.setattr(
+        session_module,
+        "render_session_brief",
+        lambda **kwargs: str(tmp_path / "brief.html"),
+    )
+    monkeypatch.setattr(session_module, "Agent", DummyAgent)
+
+    events = []
+    orchestrator = session_module.SessionOrchestrator(
+        lambda event, payload: events.append((event, payload))
+    )
+    orchestrator.initialize(
+        "A stairwell loops back into itself.",
+        {
+            "mode": "horror",
+            "rounds": 1,
+            "temperature": 0.9,
+            "producer_enabled": False,
+            "voice_enabled": False,
+            "include_custom_agents": False,
+            "prompt": "A stairwell loops back into itself.",
+            "transcript_dir": str(tmp_path),
+        },
+    )
+
+    def broken_round(*_args, **_kwargs):
+        raise RuntimeError("round exploded")
+
+    monkeypatch.setattr(orchestrator, "_run_round", broken_round)
+    orchestrator.run_session(1)
+
+    error_payload = next(
+        payload
+        for event, payload in events
+        if event == session_module.SessionEvent.ERROR
+    )
+    assert error_payload["message"] == "round exploded"
+    assert error_payload["severity"] == EventSeverity.FATAL_ERROR.value
 
 
 def test_session_resume_continues_from_correct_round(monkeypatch, tmp_path):

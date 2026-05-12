@@ -14,7 +14,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -35,6 +35,7 @@ load_dotenv()
 
 from lib.config import ConfigError, RuntimeConfig, build_runtime_config, should_skip_api_validation
 from lib.custom_agents import CustomAgentManager, CustomAgent, list_templates
+from lib.events import EventSeverity, build_error_payload
 from lib.personalities import STORY_MODES, DEFAULT_MODEL
 from lib.session import SessionOrchestrator, SessionEvent
 from lib.voice import get_voice_manager
@@ -559,10 +560,20 @@ def run_session_thread(session_id: str, prompt: str, rounds: int, config: Dict[s
         orchestrator.initialize(prompt, config)
         orchestrator.run_session(rounds)
     except Exception as exc:
-        emit_event(session_id, SessionEvent.ERROR, {"message": str(exc)})
+        emit_event(
+            session_id,
+            SessionEvent.ERROR,
+            build_error_payload(
+                str(exc),
+                severity=EventSeverity.FATAL_ERROR,
+            ),
+        )
     finally:
         session_manager.update_artifacts(session_id, orchestrator)
         session_manager.mark_active(session_id, False)
+
+
+StoryMode = Literal["dnd", "fantasy", "horror", "literary", "noir", "sci-fi", "comedy"]
 
 
 class StartRequest(BaseModel):
@@ -572,7 +583,7 @@ class StartRequest(BaseModel):
     temperature: float = Field(0.9, ge=0, le=2)
     producer_enabled: bool = True
     fire_worst: bool = False
-    mode: str = "horror"
+    mode: StoryMode = "horror"
     voice_enabled: bool = False
     include_custom_agents: bool = True
     produce_final_draft: bool = False
@@ -669,7 +680,14 @@ def continue_session_thread(session_id: str, additional_rounds: int) -> None:
         session_manager.clear_session_artifacts(session_id)
         orchestrator.resume(additional_rounds)
     except Exception as exc:
-        emit_event(session_id, SessionEvent.ERROR, {"message": str(exc)})
+        emit_event(
+            session_id,
+            SessionEvent.ERROR,
+            build_error_payload(
+                str(exc),
+                severity=EventSeverity.FATAL_ERROR,
+            ),
+        )
     finally:
         session_manager.update_artifacts(session_id, orchestrator)
         session_manager.mark_active(session_id, False)

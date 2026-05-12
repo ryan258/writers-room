@@ -1,8 +1,8 @@
 # state.md - Session and Persistence Rules
 
 ## 1. Web Session State
-- **Rule:** The web server keeps one in-process session record in `web/app.py`.
-- **Constraint:** `current_session` and `app.state.loop` are process-local. They support one active session and do not survive restarts.
+- **Rule:** The web server keeps in-process session records keyed by session ID in `web/app.py`.
+- **Constraint:** Session records and `app.state.loop` are process-local. Multiple active sessions can coexist inside one process, but none survive restarts.
 
 ## 2. Runtime Ownership
 - **Rule:** `web/app.py` owns websocket connections and session lifecycle. `lib/session.py` owns conversation history, scoring, and transcript assembly.

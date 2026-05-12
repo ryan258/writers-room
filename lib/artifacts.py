@@ -69,6 +69,7 @@ def build_artifact_paths(
     final_dir: str | Path = DEFAULT_FINAL_DIR,
     pipeline_dir: str | Path = DEFAULT_PIPELINES_DIR,
     now: datetime | None = None,
+    run_id: str | None = None,
 ) -> ArtifactPaths:
     """Build the canonical output paths for a session."""
     current = now or datetime.now()
@@ -78,7 +79,12 @@ def build_artifact_paths(
     final_root = Path(final_dir)
     pipeline_root = Path(pipeline_dir)
 
-    base_name = f"{date_stamp}_{title_slug}"
+    run_slug = re.sub(r"[^a-z0-9]+", "-", (run_id or "").lower()).strip("-")
+    if not run_slug:
+        run_slug = current.strftime("%H%M%S%f")
+    run_slug = run_slug[:18]
+
+    base_name = f"{date_stamp}_{title_slug}_{run_slug}"
     return ArtifactPaths(
         date_stamp=date_stamp,
         title_slug=title_slug,
@@ -103,5 +109,8 @@ def derive_pipeline_dirname_from_final_path(path: str | Path) -> str:
     stem = re.sub(r"_final$", "", Path(path).stem)
     match = re.match(r"^(\d{6})_(.+)$", stem)
     if match:
-        return f"{match.group(1)}_{slugify_filename(match.group(2))}"
-    return slugify_filename(stem)
+        suffix = match.group(2).lower()
+        if re.fullmatch(r"[a-z0-9-]+(?:_[a-z0-9-]+)?", suffix):
+            return f"{match.group(1)}_{suffix}"
+        return f"{match.group(1)}_{slugify_filename(match.group(2), max_words=8, max_chars=72)}"
+    return slugify_filename(stem, max_words=8, max_chars=72)

@@ -85,10 +85,10 @@ When a web session finishes, the server stores both the plain transcript and an 
 
 If you enable the final-draft pass for a web session, Writers Room now saves:
 
-- `transcripts/{YYMMDD}_{title-name}_transcript.txt`
-- `transcripts/{YYMMDD}_{title-name}_brief.html`
-- `final/{YYMMDD}_{title-name}_final.md`
-- `pipelines/{YYMMDD}_{title-name}/` — a directory of per-asset files:
+- `transcripts/{YYMMDD}_{title-name}_{run-id}_transcript.txt`
+- `transcripts/{YYMMDD}_{title-name}_{run-id}_brief.html`
+- `final/{YYMMDD}_{title-name}_{run-id}_final.md`
+- `pipelines/{YYMMDD}_{title-name}_{run-id}/` — a directory of per-asset files:
   - `status.md` — editing steps + polish checklist (one structured JSON call)
   - `marketing/logline.md`
   - `marketing/back-cover.md`
@@ -112,10 +112,10 @@ two entry points into the same pipeline module:
 
 ```bash
 # Full regenerate: status + all eight marketing assets
-uv run python main.py --run-pipeline final/260409_the-closet_final.md
+uv run python main.py --run-pipeline final/260409_the-closet_120000000000_final.md
 
-# Retry only the items recorded in pipelines/{YYMMDD}_{title-name}/.failures.json
-uv run python main.py --retry-pipeline final/260409_the-closet_final.md
+# Retry only the items recorded in pipelines/{YYMMDD}_{title-name}_{run-id}/.failures.json
+uv run python main.py --retry-pipeline final/260409_the-closet_120000000000_final.md
 ```
 
 `--retry-pipeline` is a no-op when the manifest is missing or empty.
@@ -132,9 +132,9 @@ uv run pytest -q
 
 ## Operational Notes
 
-- The web server supports one active session at a time. Session state is held in-process in [`web/app.py`](/Users/ryanjohnson/Projects/writers-room/web/app.py).
+- The web server keeps session records in-process and can track multiple active sessions by session ID; restarting the process still drops live state.
 - Voice playback is experimental. The UI labels it explicitly and disables the toggle when no provider is configured.
-- The web client now reconnects its WebSocket automatically after disconnects, but missed events during downtime are not replayed.
+- The web client reconnects its WebSocket automatically and replays recent buffered events for the selected session.
 - `dnd` mode disables custom agents for the run so the table stays coherent: one Dungeon Master plus the core writer roster as players.
 - Historical phase/fix markdown files were archived to `docs/archive/` to keep the repo surface clean.
 

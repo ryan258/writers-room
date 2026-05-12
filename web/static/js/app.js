@@ -1063,6 +1063,16 @@ function handleEvent(eventName, data) {
       showContinueControls();
       break;
     case "error":
+      if (data.severity === "recoverable_error") {
+        updateStatusBanner(
+          sessionActive,
+          "Session warning",
+          data.message || "A recoverable issue occurred.",
+        );
+        showSessionNote(`Session warning: ${data.message}`);
+        appendFeedEntry("error", "Session warning", data.message || "Unknown warning.");
+        break;
+      }
       sessionActive = false;
       setStartButtonState(false);
       updateStatusBanner(false);

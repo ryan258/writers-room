@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover - exercised in thin local installs
     Style = _ColorFallback()
 
 from lib.config import ConfigError, build_runtime_config, validate_openrouter_api_key
+from lib.events import EventSeverity
 from lib.pipeline import (
     generate_pipeline_report_from_draft,
     get_pipeline_failures,
@@ -240,7 +241,10 @@ class CliSessionSink:
     def _on_error(self, payload: dict[str, Any]) -> None:
         message = payload.get("message", "Unknown error")
         self.error_messages.append(message)
-        if "agent" not in payload:
+        severity = payload.get("severity")
+        if severity == EventSeverity.FATAL_ERROR.value or (
+            severity is None and "agent" not in payload
+        ):
             self.had_fatal_error = True
         print(f"{Fore.RED}ERROR: {message}")
 

@@ -115,15 +115,15 @@ declares an action in character, and the Producer is disabled by design
 
 When all rounds complete:
 
-- The full transcript is written to `transcripts/{YYMMDD}_{title-name}_transcript.txt`
+- The full transcript is written to `transcripts/{YYMMDD}_{title-name}_{run-id}_transcript.txt`
 - A rendered HTML brief is written to
-  `transcripts/{YYMMDD}_{title-name}_brief.html` and surfaced at `/briefs/latest`
+  `transcripts/{YYMMDD}_{title-name}_{run-id}_brief.html` and surfaced at `/briefs/latest`
 - If you enabled **Produce final draft** before launching (non-D&D only),
   a synthesized short story is written to
-  `final/{YYMMDD}_{title-name}_final.md` and served at `/drafts/latest`.
+  `final/{YYMMDD}_{title-name}_{run-id}_final.md` and served at `/drafts/latest`.
   The same story is also embedded as the headline section of the HTML brief.
 - When a final draft exists, the full pipeline is written to a directory
-  at `pipelines/{YYMMDD}_{title-name}/` containing:
+  at `pipelines/{YYMMDD}_{title-name}_{run-id}/` containing:
   - `status.md` (editing steps + polish checklist)
   - `marketing/logline.md`, `back-cover.md`, `character-sheet.md`,
     `pull-quotes.md`, `cover-brief.md`, `social-teasers.md`,
@@ -143,8 +143,8 @@ In the UI, click **View Brief** to see the formatted recap, or open the
 From the UI, click **Continue** and pick a new round count. Under the hood
 this hits `POST /api/continue` and reuses the existing
 `SessionOrchestrator`, so the Story State, character arcs, and tension
-levels carry over. Lost WebSocket events are *not* replayed — that's a
-known limitation, not a bug.
+levels carry over. Recent buffered WebSocket events are replayed for the
+selected session after reconnect.
 
 ## 10. Shut down cleanly
 
@@ -182,10 +182,10 @@ directory with:
 
 ```bash
 # Full regenerate — status + all eight marketing assets
-uv run python main.py --run-pipeline final/260409_the-closet_final.md
+uv run python main.py --run-pipeline final/260409_the-closet_120000000000_final.md
 
 # Or, if a previous run left items in .failures.json, retry just those
-uv run python main.py --retry-pipeline final/260409_the-closet_final.md
+uv run python main.py --retry-pipeline final/260409_the-closet_120000000000_final.md
 ```
 
 Both commands exit with a non-zero status if any item is still pending in
@@ -231,8 +231,9 @@ The happy path deliberately avoids:
   pipeline directory from an edited draft via `--run-pipeline` /
   `--retry-pipeline`, but the automatic final-draft-plus-pipeline flow
   at session completion currently lives in the web session path.
-- **Multi-tenant use** — the server holds one live session in process
-  global state. Don't expose it to more than one concurrent user.
+- **Multi-tenant use** — live session records are still process-local.
+  The server can track multiple session IDs at once, but it is not hardened
+  for untrusted public multi-user deployment.
 - **Resuming over a server restart** — sessions are in-memory; restarting
   `start.sh` drops the orchestrator. Transcripts on disk still survive.
 

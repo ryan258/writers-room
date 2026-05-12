@@ -13,6 +13,7 @@ from .agents import Agent
 from .artifacts import build_artifact_paths, extract_markdown_title
 from .config import RuntimeConfig
 from .custom_agents import CustomAgentManager
+from .events import EventSeverity, build_error_payload
 from .personalities import (
     PRODUCER,
     DEFAULT_MODEL,
@@ -118,6 +119,22 @@ def parse_producer_scores(producer_response: str, agent_names: List[str]) -> Dic
         scores = {name: 5 for name in agent_names}
 
     return scores
+
+
+def complete_producer_scores(
+    scores: Optional[Dict[str, int]],
+    agent_names: List[str],
+) -> Dict[str, int]:
+    """Return one bounded score per active agent for a round."""
+    source = scores or {}
+    normalized: Dict[str, int] = {}
+    for agent_name in agent_names:
+        value = source.get(agent_name)
+        if isinstance(value, (int, float)):
+            normalized[agent_name] = max(1, min(10, int(value)))
+        else:
+            normalized[agent_name] = 5
+    return normalized
 
 class SessionOrchestrator:
     def __init__(
@@ -268,7 +285,13 @@ class SessionOrchestrator:
                     runtime_config=self.runtime_config,
                 )
             except Exception as e:
-                self.emit(SessionEvent.ERROR, {'message': f"Could not initialize Producer: {e}"})
+                self.emit(
+                    SessionEvent.ERROR,
+                    build_error_payload(
+                        f"Could not initialize Producer: {e}",
+                        severity=EventSeverity.RECOVERABLE_ERROR,
+                    ),
+                )
                 producer = None
         return agents, producer
 
@@ -283,7 +306,13 @@ class SessionOrchestrator:
                 
             self._finalize_session()
         except Exception as e:
-            self.emit(SessionEvent.ERROR, {'message': str(e)})
+            self.emit(
+                SessionEvent.ERROR,
+                build_error_payload(
+                    str(e),
+                    severity=EventSeverity.FATAL_ERROR,
+                ),
+            )
             import traceback
             traceback.print_exc()
         finally:
@@ -323,7 +352,13 @@ class SessionOrchestrator:
                 self._run_round(round_num, start + additional_rounds - 1)
             self._finalize_session()
         except Exception as e:
-            self.emit(SessionEvent.ERROR, {'message': str(e)})
+            self.emit(
+                SessionEvent.ERROR,
+                build_error_payload(
+                    str(e),
+                    severity=EventSeverity.FATAL_ERROR,
+                ),
+            )
             import traceback
             traceback.print_exc()
         finally:
@@ -392,11 +427,12 @@ class SessionOrchestrator:
             if not response.ok:
                 self.emit(
                     SessionEvent.ERROR,
-                    {
-                        'message': f"{name} failed during round {round_num}: {response.error}",
-                        'agent': name,
-                        'round': round_num,
-                    },
+                    build_error_payload(
+                        f"{name} failed during round {round_num}: {response.error}",
+                        severity=EventSeverity.RECOVERABLE_ERROR,
+                        agent=name,
+                        round=round_num,
+                    ),
                 )
                 continue
 
@@ -404,11 +440,12 @@ class SessionOrchestrator:
             if not content:
                 self.emit(
                     SessionEvent.ERROR,
-                    {
-                        'message': f"{name} returned empty content during round {round_num}",
-                        'agent': name,
-                        'round': round_num,
-                    },
+                    build_error_payload(
+                        f"{name} returned empty content during round {round_num}",
+                        severity=EventSeverity.RECOVERABLE_ERROR,
+                        agent=name,
+                        round=round_num,
+                    ),
                 )
                 continue
             
@@ -450,10 +487,11 @@ class SessionOrchestrator:
             else:
                 self.emit(
                     SessionEvent.ERROR,
-                    {
-                        'message': f"Skipping Producer for round {round_num}: no successful agent turns to score.",
-                        'round': round_num,
-                    },
+                    build_error_payload(
+                        f"Skipping Producer for round {round_num}: no successful agent turns to score.",
+                        severity=EventSeverity.RECOVERABLE_ERROR,
+                        round=round_num,
+                    ),
                 )
             
         self.emit(SessionEvent.ROUND_COMPLETED, {'round': round_num})
@@ -496,11 +534,12 @@ class SessionOrchestrator:
         if not producer_result.ok:
             self.emit(
                 SessionEvent.ERROR,
-                {
-                    'message': f"The Producer failed during round {round_num}: {producer_result.error}",
-                    'agent': "The Producer",
-                    'round': round_num,
-                },
+                build_error_payload(
+                    f"The Producer failed during round {round_num}: {producer_result.error}",
+                    severity=EventSeverity.RECOVERABLE_ERROR,
+                    agent="The Producer",
+                    round=round_num,
+                ),
             )
             return
 
@@ -508,11 +547,12 @@ class SessionOrchestrator:
         if not producer_response:
             self.emit(
                 SessionEvent.ERROR,
-                {
-                    'message': f"The Producer returned empty content during round {round_num}",
-                    'agent': "The Producer",
-                    'round': round_num,
-                },
+                build_error_payload(
+                    f"The Producer returned empty content during round {round_num}",
+                    severity=EventSeverity.RECOVERABLE_ERROR,
+                    agent="The Producer",
+                    round=round_num,
+                ),
             )
             return
 
@@ -520,6 +560,7 @@ class SessionOrchestrator:
         round_scores = self._parse_producer_json(producer_response, agent_names)
         if not round_scores:
             round_scores = parse_producer_scores(producer_response, agent_names)
+        round_scores = complete_producer_scores(round_scores, agent_names)
         for agent_name, score in round_scores.items():
             if agent_name in self.agent_scores:
                 self.agent_scores[agent_name].append(score)
@@ -614,12 +655,19 @@ class SessionOrchestrator:
             transcript_dir=self.config.get("transcript_dir", "transcripts"),
             final_dir=self.config.get("final_dir", "final"),
             pipeline_dir=self.config.get("pipeline_dir", "pipelines"),
+            run_id=self.config.get("artifact_run_id"),
         )
 
         try:
             self.transcript_path = self.save_transcript(artifact_paths.transcript_path)
         except Exception as exc:
-            self.emit(SessionEvent.ERROR, {'message': f"Transcript save failed: {exc}"})
+            self.emit(
+                SessionEvent.ERROR,
+                build_error_payload(
+                    f"Transcript save failed: {exc}",
+                    severity=EventSeverity.RECOVERABLE_ERROR,
+                ),
+            )
 
         if self.final_draft_markdown:
             try:
@@ -630,7 +678,10 @@ class SessionOrchestrator:
             except Exception as exc:
                 self.emit(
                     SessionEvent.ERROR,
-                    {'message': f"Final draft save failed: {exc}"},
+                    build_error_payload(
+                        f"Final draft save failed: {exc}",
+                        severity=EventSeverity.RECOVERABLE_ERROR,
+                    ),
                 )
                 self.final_draft_path = None
 
@@ -646,7 +697,13 @@ class SessionOrchestrator:
                 final_draft_markdown=self.final_draft_markdown,
             )
         except Exception as exc:
-            self.emit(SessionEvent.ERROR, {'message': f"Brief render failed: {exc}"})
+            self.emit(
+                SessionEvent.ERROR,
+                build_error_payload(
+                    f"Brief render failed: {exc}",
+                    severity=EventSeverity.RECOVERABLE_ERROR,
+                ),
+            )
             self.brief_path = None
 
         if self.final_draft_path:
@@ -660,7 +717,10 @@ class SessionOrchestrator:
             except Exception as exc:
                 self.emit(
                     SessionEvent.ERROR,
-                    {'message': f"Pipeline generation failed: {exc}"},
+                    build_error_payload(
+                        f"Pipeline generation failed: {exc}",
+                        severity=EventSeverity.RECOVERABLE_ERROR,
+                    ),
                 )
                 self.pipeline_dir = None
 
@@ -744,7 +804,13 @@ class SessionOrchestrator:
                 runtime_config=self.runtime_config,
             )
         except Exception as exc:
-            self.emit(SessionEvent.ERROR, {'message': f"Final draft failed: {exc}"})
+            self.emit(
+                SessionEvent.ERROR,
+                build_error_payload(
+                    f"Final draft failed: {exc}",
+                    severity=EventSeverity.RECOVERABLE_ERROR,
+                ),
+            )
             return None
 
     @staticmethod

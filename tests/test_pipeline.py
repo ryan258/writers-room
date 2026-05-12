@@ -28,13 +28,38 @@ def test_artifact_paths_use_short_date_and_title_slug(tmp_path):
         final_dir=tmp_path / "final",
         pipeline_dir=tmp_path / "pipelines",
         now=datetime(2026, 4, 9, 12, 0, 0),
+        run_id="run42",
     )
 
-    assert paths.transcript_path.name == "260409_the-locked-closet_transcript.txt"
-    assert paths.brief_path.name == "260409_the-locked-closet_brief.html"
-    assert paths.final_draft_path.name == "260409_the-locked-closet_final.md"
-    assert paths.pipeline_dir.name == "260409_the-locked-closet"
+    assert paths.transcript_path.name == "260409_the-locked-closet_run42_transcript.txt"
+    assert paths.brief_path.name == "260409_the-locked-closet_run42_brief.html"
+    assert paths.final_draft_path.name == "260409_the-locked-closet_run42_final.md"
+    assert paths.pipeline_dir.name == "260409_the-locked-closet_run42"
     assert paths.pipeline_dir.parent == tmp_path / "pipelines"
+
+
+def test_artifact_paths_do_not_collide_for_distinct_runs(tmp_path):
+    first = build_artifact_paths(
+        title="The Locked Closet",
+        transcript_dir=tmp_path / "transcripts",
+        final_dir=tmp_path / "final",
+        pipeline_dir=tmp_path / "pipelines",
+        now=datetime(2026, 4, 9, 12, 0, 0),
+        run_id="alpha",
+    )
+    second = build_artifact_paths(
+        title="The Locked Closet",
+        transcript_dir=tmp_path / "transcripts",
+        final_dir=tmp_path / "final",
+        pipeline_dir=tmp_path / "pipelines",
+        now=datetime(2026, 4, 9, 12, 0, 0),
+        run_id="beta",
+    )
+
+    assert first.transcript_path != second.transcript_path
+    assert first.brief_path != second.brief_path
+    assert first.final_draft_path != second.final_draft_path
+    assert first.pipeline_dir != second.pipeline_dir
 
 
 def test_markdown_title_helpers_prefer_heading():
@@ -47,6 +72,13 @@ def test_markdown_title_helpers_prefer_heading():
     )
     assert derive_title_slug_from_final_path("260409_the-closet_final.md") == "the-closet"
     assert derive_title_slug_from_final_path("weird-name.md") == "weird-name"
+
+
+def test_pipeline_dirname_preserves_unique_run_suffix():
+    assert (
+        derive_pipeline_dirname_from_final_path("260409_the-closet_run42_final.md")
+        == "260409_the-closet_run42"
+    )
 
 
 def test_slugify_filename_caps_long_prompts():

@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .agents import Agent
 from .config import RuntimeConfig
+from .events import EventSeverity, build_error_payload
 from .personalities import (
     DEFAULT_MODEL,
     EDITOR_LINE,
@@ -112,13 +113,22 @@ def generate_final_draft(
             [{"role": "user", "content": structural_task}]
         )
     except Exception as exc:  # pragma: no cover - defensive
-        emit("error", {"message": f"Structural editor failed: {exc}"})
+        emit(
+            "error",
+            build_error_payload(
+                f"Structural editor failed: {exc}",
+                severity=EventSeverity.RECOVERABLE_ERROR,
+            ),
+        )
         return None
 
     if not structural_result.ok:
         emit(
             "error",
-            {"message": f"Structural editor failed: {structural_result.error}"},
+            build_error_payload(
+                f"Structural editor failed: {structural_result.error}",
+                severity=EventSeverity.RECOVERABLE_ERROR,
+            ),
         )
         return None
 
@@ -126,7 +136,10 @@ def generate_final_draft(
     if not structural_raw:
         emit(
             "error",
-            {"message": f"Structural editor returned no draft: {structural_raw}"},
+            build_error_payload(
+                f"Structural editor returned no draft: {structural_raw}",
+                severity=EventSeverity.RECOVERABLE_ERROR,
+            ),
         )
         return None
 
@@ -167,18 +180,33 @@ def generate_final_draft(
             [{"role": "user", "content": line_task}]
         )
     except Exception as exc:  # pragma: no cover - defensive
-        emit("error", {"message": f"Line editor failed: {exc}"})
+        emit(
+            "error",
+            build_error_payload(
+                f"Line editor failed: {exc}",
+                severity=EventSeverity.RECOVERABLE_ERROR,
+            ),
+        )
         return None
 
     if not line_result.ok:
-        emit("error", {"message": f"Line editor failed: {line_result.error}"})
+        emit(
+            "error",
+            build_error_payload(
+                f"Line editor failed: {line_result.error}",
+                severity=EventSeverity.RECOVERABLE_ERROR,
+            ),
+        )
         return None
 
     line_raw = line_result.content.strip()
     if not line_raw:
         emit(
             "error",
-            {"message": f"Line editor returned no draft: {line_raw}"},
+            build_error_payload(
+                f"Line editor returned no draft: {line_raw}",
+                severity=EventSeverity.RECOVERABLE_ERROR,
+            ),
         )
         return None
 
