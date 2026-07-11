@@ -33,6 +33,7 @@ def test_artifact_paths_use_short_date_and_title_slug(tmp_path):
 
     assert paths.transcript_path.name == "260409_the-locked-closet_run42_transcript.txt"
     assert paths.brief_path.name == "260409_the-locked-closet_run42_brief.html"
+    assert paths.run_report_path.name == "260409_the-locked-closet_run42_run-report.md"
     assert paths.final_draft_path.name == "260409_the-locked-closet_run42_final.md"
     assert paths.pipeline_dir.name == "260409_the-locked-closet_run42"
     assert paths.pipeline_dir.parent == tmp_path / "pipelines"
@@ -58,6 +59,7 @@ def test_artifact_paths_do_not_collide_for_distinct_runs(tmp_path):
 
     assert first.transcript_path != second.transcript_path
     assert first.brief_path != second.brief_path
+    assert first.run_report_path != second.run_report_path
     assert first.final_draft_path != second.final_draft_path
     assert first.pipeline_dir != second.pipeline_dir
 

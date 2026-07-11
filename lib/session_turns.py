@@ -5,18 +5,32 @@ Shared turn-generation helpers for CLI and web sessions.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Callable
 
-from .agents import AgentResult
+from .agents import Agent, AgentResult
 
 
 GENERAL_META_MARKERS = (
     "we need to",
     "we have to",
+    "we should",
+    "we can",
     "i need to",
     "i must",
     "let's craft",
+    "let us craft",
     "the prompt",
+    "the transcript",
+    "the structural draft",
+    "the user gave",
+    "the user asked",
+    "the user wants",
+    "it looks like",
+    "this looks like",
+    "this seems",
+    "we need to produce",
+    "we should output",
+    "must output",
     "output only",
     "no meta",
     "build on what others wrote",
@@ -82,36 +96,6 @@ DND_META_MARKERS = GENERAL_META_MARKERS + (
     "wants me to",
 )
 
-DND_FALLBACKS = {
-    "Dungeon Master": (
-        "A hard metallic rhythm rolls through the chamber as the nearest exit grinds shut and something heavy shifts behind the far wall. "
-        "The air turns cold enough to sting, and whatever has been stalking the party has decided to stop hiding. What do you do?"
-    ),
-    "Rod Serling": (
-        "Cassian raises the rapier and says, \"If this place wants witnesses, let's disappoint it by surviving the testimony.\""
-    ),
-    "Stephen King": (
-        "Mae leans into the danger with the greatsword up and says, \"I want the fastest route to whatever thinks it just cornered us.\""
-    ),
-    "H.P. Lovecraft": (
-        "Nhalia studies the disturbance and mutters, \"That pattern is deliberate, and I would rather break the ritual before it learns our names.\""
-    ),
-    "Jorge Luis Borges": (
-        "Ivo opens the grimoire and says, \"I am checking whether the room we entered is still the room currently surrounding us.\""
-    ),
-    "Robert Stack": (
-        "Silas drops to a knee and says, \"I'm reading the pattern before anyone crosses it; traps this confident usually want to be understood too late.\""
-    ),
-    "RIP Tequila Bot": (
-        "Brother Agave splashes holy water toward the threat and says, \"Let's find out whether evil hates blessings more than it hates being mocked.\""
-    ),
-}
-
-GENERIC_FALLBACK = (
-    "The pressure in the scene tightens, and somebody has to move before the room decides for them."
-)
-
-
 def clean_single_line(text: str) -> str:
     """Collapse whitespace for display-safe output."""
     return " ".join(text.split())
@@ -147,8 +131,22 @@ def looks_like_story_meta_response(text: str) -> bool:
     if lowered in {":", "-", "okay", "okay,"}:
         return True
 
-    preview = lowered[:220]
+    preview = lowered[:320]
+    if len(re.findall(r"\b[a-z]+\d+\b", preview, re.IGNORECASE)) >= 3:
+        return True
     return any(preview.startswith(marker) or marker in preview for marker in GENERAL_META_MARKERS)
+
+
+def _extract_structured_line(raw: str) -> str | None:
+    """Return the strict ``line`` field from a JSON turn payload."""
+    data = Agent.parse_json_response(raw)
+    if not data:
+        return None
+    line = data.get("line")
+    if not isinstance(line, str):
+        return None
+    cleaned = line.strip()
+    return cleaned or None
 
 
 def _extract_story_fragment(text: str, *, dnd_mode: bool) -> str:
@@ -269,16 +267,12 @@ def build_dnd_story_context(
     return "\n".join(lines)
 
 
-def fallback_dnd_table_talk(display_name: str) -> str:
-    """Return a mode-safe fallback line if the model keeps leaking instructions."""
-    return DND_FALLBACKS.get(display_name, "I move before the silence turns into an ambush.")
-
-
 def generate_dnd_turn(
     agent: Any,
     conversation_history: list[dict[str, Any]],
     story_context: str,
     display_name: str,
+    record_diagnostic: Callable[[str, str], None] | None = None,
 ) -> AgentResult:
     """Generate a D&D turn with cleanup, retry, and fallback protection."""
     clean_history = build_clean_dnd_history(conversation_history)
@@ -287,16 +281,24 @@ def generate_dnd_turn(
     if not response.ok:
         return response
 
-    cleaned = clean_dnd_table_talk(response.content)
+    line = _extract_structured_line(response.content)
+    cleaned = clean_dnd_table_talk(line or "")
     if cleaned and not looks_like_dnd_meta_response(cleaned):
         return AgentResult.success(cleaned)
+
+    if record_diagnostic:
+        record_diagnostic(
+            "writer_retry",
+            f"{display_name} returned malformed or meta D&D output; retrying once.",
+        )
 
     correction = clean_history + [
         {
             "role": "user",
             "content": (
                 f"Your last reply broke character. Reply again as {display_name} at the table right now. "
-                "Start directly with the scene or action. Do not say 'Okay', 'I am', 'we need', or explain the prompt."
+                "Start directly with the scene or action. Do not say 'Okay', 'I am', 'we need', or explain the prompt. "
+                'Return JSON only: {"line": "your in-character line here"}.'
             ),
         }
     ]
@@ -304,11 +306,19 @@ def generate_dnd_turn(
     if not retry.ok:
         return retry
 
-    retry_cleaned = clean_dnd_table_talk(retry.content)
+    retry_line = _extract_structured_line(retry.content)
+    retry_cleaned = clean_dnd_table_talk(retry_line or "")
     if retry_cleaned and not looks_like_dnd_meta_response(retry_cleaned):
         return AgentResult.success(retry_cleaned)
 
-    return AgentResult.success(fallback_dnd_table_talk(display_name))
+    if record_diagnostic:
+        record_diagnostic(
+            "writer_rejection",
+            f"{display_name} failed strict D&D turn validation after one retry.",
+        )
+    return AgentResult.failure(
+        f"{display_name} returned malformed or out-of-character structured output twice"
+    )
 
 
 def generate_story_turn(
@@ -316,22 +326,31 @@ def generate_story_turn(
     conversation_history: list[dict[str, Any]],
     story_context: str,
     display_name: str,
+    record_diagnostic: Callable[[str, str], None] | None = None,
 ) -> AgentResult:
     """Generate a fiction turn and strip out any prompt leakage before display."""
     response = agent.generate_response(conversation_history, story_context=story_context)
     if not response.ok:
         return response
 
-    cleaned = clean_story_contribution(response.content)
+    line = _extract_structured_line(response.content)
+    cleaned = clean_story_contribution(line or "")
     if cleaned and not looks_like_story_meta_response(cleaned):
         return AgentResult.success(cleaned)
+
+    if record_diagnostic:
+        record_diagnostic(
+            "writer_retry",
+            f"{display_name} returned malformed or meta fiction output; retrying once.",
+        )
 
     correction = conversation_history + [
         {
             "role": "user",
             "content": (
                 f"Your last reply exposed instructions instead of story. Reply again as {display_name}. "
-                "Output only the new in-world prose that advances the scene. No setup, no explanation, no bullets."
+                "Output only the new in-world prose that advances the scene. No setup, no explanation, no bullets. "
+                'Return JSON only: {"line": "your 1-2 sentence contribution"}.'
             ),
         }
     ]
@@ -339,8 +358,16 @@ def generate_story_turn(
     if not retry.ok:
         return retry
 
-    retry_cleaned = clean_story_contribution(retry.content)
+    retry_line = _extract_structured_line(retry.content)
+    retry_cleaned = clean_story_contribution(retry_line or "")
     if retry_cleaned and not looks_like_story_meta_response(retry_cleaned):
         return AgentResult.success(retry_cleaned)
 
-    return AgentResult.success(GENERIC_FALLBACK)
+    if record_diagnostic:
+        record_diagnostic(
+            "writer_rejection",
+            f"{display_name} failed strict fiction turn validation after one retry.",
+        )
+    return AgentResult.failure(
+        f"{display_name} returned malformed or meta structured output twice"
+    )

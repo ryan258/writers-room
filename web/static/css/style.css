@@ -704,6 +704,55 @@ input[type="number"]:focus {
   background: var(--accent);
 }
 
+.diagnostics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.diagnostic-stat {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: rgba(18, 18, 18, 0.7);
+  border: 1px solid rgba(235, 210, 190, 0.06);
+}
+
+.diagnostic-stat strong {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+}
+
+.diagnostics-issues {
+  margin-top: 16px;
+  padding: 16px 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(245, 158, 11, 0.22);
+  background: rgba(18, 18, 18, 0.7);
+}
+
+.diagnostics-issues h3 {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+}
+
+.diagnostics-issues ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  display: grid;
+  gap: 8px;
+}
+
+.diagnostics-issues li {
+  line-height: 1.45;
+}
+
 .winner-banner,
 .fired-banner {
   padding: 16px 18px;
@@ -874,6 +923,7 @@ input[type="number"]:focus {
   .feed-panel,
   .roster-panel,
   .story-state-panel,
+  .diagnostics-panel,
   .artifacts-panel,
   .leaderboard {
     padding: 20px;
@@ -890,6 +940,7 @@ input[type="number"]:focus {
   }
 
   .control-row,
+  .diagnostics-grid,
   .story-state-row {
     grid-template-columns: 1fr;
   }

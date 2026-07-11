@@ -52,6 +52,7 @@ let skipNextCloseReconnect = false;
 const MAX_RECONNECT_DELAY_MS = 5000;
 const SESSION_ID_STORAGE_KEY = "writers-room.session-id";
 const LAST_EVENT_ID_PREFIX = "writers-room.last-event-id";
+const SERIOUS_MARKETING_OFF_MODES = new Set(["horror", "noir", "literary", "sci-fi"]);
 
 function currentModeInfo() {
   return modeCatalog[currentMode] || modeCatalog.horror || {};
@@ -252,7 +253,11 @@ function showSessionNote(message, links = []) {
   note.classList.remove("hidden");
 }
 
-function buildArtifactLinks({ briefPath, finalDraftPath }) {
+function defaultMarketingToggleForMode(mode) {
+  return !SERIOUS_MARKETING_OFF_MODES.has(mode);
+}
+
+function buildArtifactLinks({ briefPath, finalDraftPath, runReportPath }) {
   const links = [];
   if (briefPath) {
     links.push({ href: sessionAwarePath("/briefs/latest"), label: "Open brief" });
@@ -260,10 +265,13 @@ function buildArtifactLinks({ briefPath, finalDraftPath }) {
   if (finalDraftPath) {
     links.push({ href: sessionAwarePath("/drafts/latest"), label: "Open final draft" });
   }
+  if (runReportPath) {
+    links.push({ href: sessionAwarePath("/reports/latest"), label: "Open run report" });
+  }
   return links;
 }
 
-function artifactNoteMessage({ briefPath, finalDraftPath, transcriptPath }) {
+function artifactNoteMessage({ briefPath, finalDraftPath, transcriptPath, runReportPath }) {
   if (finalDraftPath && briefPath) {
     return "Session artifacts saved. Final draft ready.";
   }
@@ -275,6 +283,9 @@ function artifactNoteMessage({ briefPath, finalDraftPath, transcriptPath }) {
   }
   if (transcriptPath) {
     return `Transcript saved to ${transcriptPath}`;
+  }
+  if (runReportPath) {
+    return "Run report saved.";
   }
   return "Session ended without saved artifacts.";
 }
@@ -550,9 +561,11 @@ function updateModeSelection(mode) {
 
   const producerEnabled = document.getElementById("producer-enabled");
   const includeCustomAgents = document.getElementById("include-custom-agents");
+  const includeMarketingAgent = document.getElementById("include-marketing-agent");
   const produceFinalDraft = document.getElementById("produce-final-draft");
   const producerNote = document.getElementById("producer-note");
   const customAgentNote = document.getElementById("custom-agent-note");
+  const marketingAgentNote = document.getElementById("marketing-agent-note");
   const finalDraftNote = document.getElementById("final-draft-note");
 
   if (currentMode === "dnd") {
@@ -560,6 +573,10 @@ function updateModeSelection(mode) {
     producerEnabled.disabled = true;
     includeCustomAgents.checked = false;
     includeCustomAgents.disabled = true;
+    if (includeMarketingAgent) {
+      includeMarketingAgent.checked = true;
+      includeMarketingAgent.disabled = true;
+    }
     if (produceFinalDraft) {
       produceFinalDraft.checked = false;
       produceFinalDraft.disabled = true;
@@ -568,6 +585,10 @@ function updateModeSelection(mode) {
       "D&D mode runs without the Producer. The DM and party own the pressure without an external judge.";
     customAgentNote.textContent =
       "D&D mode keeps the table coherent: one DM, one fixed party, no drop-in custom seats.";
+    if (marketingAgentNote) {
+      marketingAgentNote.textContent =
+        "Brother Agave stays seated in the fixed D&D party, so this toggle is locked while the table is in campaign mode.";
+    }
     if (finalDraftNote) {
       finalDraftNote.textContent =
         "D&D mode doesn't produce a synthesized short story. The transcript and encounter log are the artifact.";
@@ -575,6 +596,12 @@ function updateModeSelection(mode) {
   } else {
     producerEnabled.disabled = false;
     includeCustomAgents.disabled = false;
+    if (includeMarketingAgent) {
+      includeMarketingAgent.disabled = false;
+      if (!sessionActive) {
+        includeMarketingAgent.checked = defaultMarketingToggleForMode(currentMode);
+      }
+    }
     if (produceFinalDraft) {
       produceFinalDraft.disabled = false;
     }
@@ -582,6 +609,11 @@ function updateModeSelection(mode) {
       "Producer scoring stays on for fiction rooms where critique sharpens the draft.";
     customAgentNote.textContent =
       "Custom agents can join non-D&D rooms if you want a line editor, lore fiend, or continuity cop in the mix.";
+    if (marketingAgentNote) {
+      marketingAgentNote.textContent = defaultMarketingToggleForMode(currentMode)
+        ? "This mode welcomes the comic-relief seat by default. Turn it off for a tighter chamber piece."
+        : "Serious modes leave RIP Tequila Bot off by default. Turn it on only when you want deliberate tonal contrast.";
+    }
     if (finalDraftNote) {
       finalDraftNote.textContent =
         "After the last round, the Editor runs a two-pass synthesis (structural then line) and saves a publishable short story alongside the brief. Adds time and tokens.";
@@ -710,6 +742,12 @@ const ARTIFACT_LINK_SPECS = [
     hint: "markdown",
   },
   {
+    key: "runReportPath",
+    href: "/reports/latest",
+    label: "Run report",
+    hint: "markdown",
+  },
+  {
     key: "briefPath",
     href: "/briefs/latest",
     label: "Session brief",
@@ -832,7 +870,87 @@ function clearPreviousSession() {
   document.getElementById("winner-banner").classList.add("hidden");
   document.getElementById("fired-banner").classList.add("hidden");
   document.getElementById("story-state-panel").classList.add("hidden");
+  clearDiagnostics();
   clearArtifactLinks();
+}
+
+function clearDiagnostics() {
+  const panel = document.getElementById("diagnostics-panel");
+  const issues = document.getElementById("diagnostics-issues");
+  const list = document.getElementById("diagnostics-issue-list");
+  [
+    "diag-writer-retries",
+    "diag-writer-rejections",
+    "diag-producer-retries",
+    "diag-producer-skips",
+    "diag-editor-retries",
+    "diag-editor-rejections",
+  ].forEach((id) => {
+    const node = document.getElementById(id);
+    if (node) {
+      node.textContent = "0";
+    }
+  });
+  if (list) {
+    list.textContent = "";
+  }
+  if (issues) {
+    issues.classList.add("hidden");
+  }
+  if (panel) {
+    panel.classList.add("hidden");
+  }
+}
+
+function renderDiagnostics(diagnostics = {}) {
+  const panel = document.getElementById("diagnostics-panel");
+  if (!panel) {
+    return;
+  }
+
+  panel.classList.remove("hidden");
+  const statMap = {
+    "diag-writer-retries": diagnostics.writer_retries || 0,
+    "diag-writer-rejections": diagnostics.writer_rejections || 0,
+    "diag-producer-retries": diagnostics.producer_retries || 0,
+    "diag-producer-skips": diagnostics.producer_skips || 0,
+    "diag-editor-retries": diagnostics.editor_retries || 0,
+    "diag-editor-rejections": diagnostics.editor_rejections || 0,
+  };
+  Object.entries(statMap).forEach(([id, value]) => {
+    const node = document.getElementById(id);
+    if (node) {
+      node.textContent = String(value);
+    }
+  });
+
+  const issuesWrap = document.getElementById("diagnostics-issues");
+  const issueList = document.getElementById("diagnostics-issue-list");
+  if (!issuesWrap || !issueList) {
+    return;
+  }
+
+  issueList.textContent = "";
+  const issues = Array.isArray(diagnostics.issues) ? diagnostics.issues.slice(-6).reverse() : [];
+  if (issues.length === 0) {
+    issuesWrap.classList.add("hidden");
+    return;
+  }
+
+  issues.forEach((issue) => {
+    const li = document.createElement("li");
+    const context = [];
+    if (issue.agent) {
+      context.push(issue.agent);
+    }
+    if (issue.round !== undefined && issue.round !== null) {
+      context.push(`Round ${issue.round}`);
+    }
+    const prefix = context.length ? `${context.join(" | ")}: ` : "";
+    li.textContent = `${prefix}${issue.message || issue.code || "Session issue recorded."}`;
+    issueList.appendChild(li);
+  });
+  issuesWrap.classList.remove("hidden");
 }
 
 function handleEvent(eventName, data) {
@@ -859,6 +977,7 @@ function handleEvent(eventName, data) {
         data.prompt || "The room is up.",
         currentModeInfo().name || currentMode,
       );
+      renderDiagnostics({});
       break;
     case "story_state_update":
       updateStoryStatePanel(data.state);
@@ -1005,6 +1124,9 @@ function handleEvent(eventName, data) {
       }
       break;
     }
+    case "diagnostics_update":
+      renderDiagnostics(data || {});
+      break;
     case "session_resumed":
       sessionActive = true;
       setStartButtonState(true);
@@ -1046,6 +1168,7 @@ function handleEvent(eventName, data) {
           finalDraftPath: data.final_draft_path,
           transcriptPath: data.transcript_path,
           pipelineDir: data.pipeline_dir,
+          runReportPath: data.run_report_path,
         };
         updateArtifactLinks(artifactState);
         const links = buildArtifactLinks(artifactState);
@@ -1060,6 +1183,7 @@ function handleEvent(eventName, data) {
           ? "The table wrapped and the artifacts are ready."
           : "The room wrapped and the draft artifacts are ready.",
       );
+      renderDiagnostics(data.diagnostics || {});
       showContinueControls();
       break;
     case "error":
@@ -1099,7 +1223,8 @@ async function rehydrateSessionState() {
       !status.last_transcript &&
       !status.last_brief &&
       !status.last_final_draft &&
-      !status.last_pipeline_dir
+      !status.last_pipeline_dir &&
+      !status.last_run_report
     ) {
       setCurrentSessionId("");
     }
@@ -1122,6 +1247,7 @@ async function rehydrateSessionState() {
       if (status.story_state) {
         updateStoryStatePanel(status.story_state);
       }
+      renderDiagnostics(status.diagnostics || {});
       if (currentSessionId && connectedSessionId !== currentSessionId) {
         reconnectSocket();
       }
@@ -1137,6 +1263,7 @@ async function rehydrateSessionState() {
         finalDraftPath: status.last_final_draft,
         transcriptPath: status.last_transcript,
         pipelineDir: status.last_pipeline_dir,
+        runReportPath: status.last_run_report,
       };
       updateArtifactLinks(artifactState);
       const links = buildArtifactLinks(artifactState);
@@ -1146,6 +1273,7 @@ async function rehydrateSessionState() {
         clearSessionNote();
       }
     }
+    renderDiagnostics(status.diagnostics || {});
 
     if (currentSessionId && connectedSessionId !== currentSessionId) {
       reconnectSocket();
@@ -1169,6 +1297,9 @@ async function startSession() {
   const voiceEnabled = document.getElementById("voice-enabled").checked;
   const includeCustomAgents = document.getElementById(
     "include-custom-agents",
+  ).checked;
+  const includeMarketingAgent = document.getElementById(
+    "include-marketing-agent",
   ).checked;
   const produceFinalDraftEl = document.getElementById("produce-final-draft");
   const produceFinalDraft = produceFinalDraftEl
@@ -1202,6 +1333,7 @@ async function startSession() {
         fire_worst: fireWorst,
         voice_enabled: voiceEnabled,
         include_custom_agents: includeCustomAgents,
+        include_marketing_agent: includeMarketingAgent,
         produce_final_draft: produceFinalDraft,
       }),
     });

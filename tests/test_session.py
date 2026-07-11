@@ -41,7 +41,9 @@ def test_session_orchestrator_emits_completion_and_saves_transcript(monkeypatch,
             self.name = name
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} writes a blood-soaked beat.")
+            return AgentResult.success(
+                f'{{"line": "{self.name} writes a blood-soaked beat."}}'
+            )
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -79,6 +81,9 @@ def test_session_orchestrator_emits_completion_and_saves_transcript(monkeypatch,
     transcript_text = Path(transcript_path).read_text(encoding="utf-8")
     assert "Storm cellar mystery" in transcript_text
     assert "Rod Serling" in transcript_text
+    run_report_path = completed_event["run_report_path"]
+    assert run_report_path is not None
+    assert "Writers Room Run Report" in Path(run_report_path).read_text(encoding="utf-8")
     assert completed_event["leaderboard"] == []
 
 
@@ -89,7 +94,7 @@ def test_session_orchestrator_builds_dnd_roster(monkeypatch):
             self.system_prompt = kwargs["system_prompt"]
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} takes a turn.")
+            return AgentResult.success(f'{{"line": "{self.name} takes a turn."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
 
@@ -134,17 +139,24 @@ def test_session_orchestrator_cleans_dnd_prompt_leakage(monkeypatch, tmp_path):
     class DummyAgent:
         def __init__(self, name, **kwargs):
             self.name = name
+            self.calls = 0
 
         def generate_response(self, context, story_context=None, **kwargs):
+            self.calls += 1
             if self.name == "Dungeon Master":
+                if self.calls == 1:
+                    return AgentResult.success(
+                        '{"line": "We need to produce DM turn before replying."}'
+                    )
                 return AgentResult.success(
-                    'We need to produce DM turn. Let\'s craft: "The mirror ball jerks once, '
-                    'spraying green light across a ring of skates that keep moving without feet. '
-                    'The DJ booth counts backward from thirteen. What do you do?"'
+                    '{"line": "The mirror ball jerks once, spraying green light across a ring of skates that keep moving without feet. The DJ booth counts backward from thirteen. What do you do?"}'
+                )
+            if self.calls == 1:
+                return AgentResult.success(
+                    '{"line": "Speak only as a player before answering."}'
                 )
             return AgentResult.success(
-                'Speak only as a player. "I move on the booth now, using the rink rails as cover '
-                'before that countdown finishes."'
+                '{"line": "I move on the booth now, using the rink rails as cover before that countdown finishes."}'
             )
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
@@ -191,7 +203,7 @@ def test_session_orchestrator_quarantines_failed_agent_turn(monkeypatch, tmp_pat
         def generate_response(self, context, story_context=None, **kwargs):
             if self.name == "Stephen King":
                 return AgentResult.failure("provider unavailable")
-            return AgentResult.success(f"{self.name} advances the scene.")
+            return AgentResult.success(f'{{"line": "{self.name} advances the scene."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -244,7 +256,9 @@ def test_session_orchestrator_skips_failed_producer_verdict(monkeypatch, tmp_pat
         def generate_response(self, context, story_context=None, **kwargs):
             if self.name == "The Producer":
                 return AgentResult.failure("provider unavailable")
-            return AgentResult.success(f"{self.name} contributes a clean beat.")
+            return AgentResult.success(
+                f'{{"line": "{self.name} contributes a clean beat."}}'
+            )
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -282,17 +296,21 @@ def test_session_orchestrator_skips_failed_producer_verdict(monkeypatch, tmp_pat
     )
 
 
-def test_session_orchestrator_completes_partial_producer_scores(monkeypatch, tmp_path):
+def test_session_orchestrator_skips_partial_producer_scores(monkeypatch, tmp_path):
     class DummyAgent:
         def __init__(self, name, **kwargs):
             self.name = name
+            self.calls = 0
 
         def generate_response(self, context, story_context=None, **kwargs):
             if self.name == "The Producer":
+                self.calls += 1
                 return AgentResult.success(
                     '{"assessment": "One clear winner.", "scores": {"Rod Serling": 9}}'
                 )
-            return AgentResult.success(f"{self.name} contributes a clean beat.")
+            return AgentResult.success(
+                f'{{"line": "{self.name} contributes a clean beat."}}'
+            )
 
         @staticmethod
         def parse_json_response(raw):
@@ -326,19 +344,12 @@ def test_session_orchestrator_completes_partial_producer_scores(monkeypatch, tmp
     orchestrator.initialize(config["prompt"], config)
     orchestrator.run_session(1)
 
-    verdict = next(
-        payload
-        for event, payload in events
-        if event == session_module.SessionEvent.PRODUCER_VERDICT
+    assert not any(
+        event == session_module.SessionEvent.PRODUCER_VERDICT for event, _ in events
     )
-    roster_names = [agent["name"] for agent in orchestrator.agents]
-    assert set(verdict["scores"]) == set(roster_names)
-    assert verdict["scores"]["Rod Serling"] == 9
-    assert all(
-        verdict["scores"][name] == 5
-        for name in roster_names
-        if name != "Rod Serling"
-    )
+    assert not orchestrator.producer_feedback
+    assert orchestrator.build_diagnostics_payload()["producer_retries"] == 1
+    assert orchestrator.build_diagnostics_payload()["producer_skips"] == 1
 
 
 def test_run_session_marks_unhandled_round_failures_fatal(monkeypatch, tmp_path):
@@ -393,7 +404,7 @@ def test_session_resume_continues_from_correct_round(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} contributes.")
+            return AgentResult.success(f'{{"line": "{self.name} contributes."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -509,7 +520,7 @@ def test_final_draft_off_by_default(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} writes a line.")
+            return AgentResult.success(f'{{"line": "{self.name} writes a line."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -573,7 +584,7 @@ def test_final_draft_produces_markdown_and_file(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} contributes a beat.")
+            return AgentResult.success(f'{{"line": "{self.name} contributes a beat."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -635,6 +646,8 @@ def test_final_draft_produces_markdown_and_file(monkeypatch, tmp_path):
     assert pipeline_dir.is_dir()
     assert pipeline_dir.parent == tmp_path / "pipelines"
     assert (pipeline_dir / "index.md").exists()
+    assert orchestrator.run_report_path is not None
+    assert Path(orchestrator.run_report_path).exists()
 
     editor_events = [e for e, _ in events if e.startswith("editor_")]
     assert editor_events == [
@@ -650,6 +663,7 @@ def test_final_draft_produces_markdown_and_file(monkeypatch, tmp_path):
     )
     assert completed["final_draft_path"] == str(draft_path)
     assert completed["pipeline_dir"] == str(pipeline_dir)
+    assert completed["run_report_path"] == orchestrator.run_report_path
 
 
 def test_final_draft_disabled_for_dnd(monkeypatch, tmp_path):
@@ -659,7 +673,7 @@ def test_final_draft_disabled_for_dnd(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} takes a turn.")
+            return AgentResult.success(f'{{"line": "{self.name} takes a turn."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -717,7 +731,7 @@ def test_final_draft_failure_graceful(monkeypatch, tmp_path):
             self.name = name
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} writes a line.")
+            return AgentResult.success(f'{{"line": "{self.name} writes a line."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -784,7 +798,7 @@ def test_brief_render_failure_emits_error_and_session_still_completes(monkeypatc
             self.name = name
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} writes a line.")
+            return AgentResult.success(f'{{"line": "{self.name} writes a line."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
     monkeypatch.setattr(
@@ -834,7 +848,7 @@ def test_session_orchestrator_producer_prompt_matches_structured_output(monkeypa
             self.response_format = kwargs.get("response_format")
 
         def generate_response(self, context, story_context=None, **kwargs):
-            return AgentResult.success(f"{self.name} contributes.")
+            return AgentResult.success(f'{{"line": "{self.name} contributes."}}')
 
     monkeypatch.setattr(session_module, "Agent", DummyAgent)
 

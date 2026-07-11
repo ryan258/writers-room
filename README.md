@@ -87,6 +87,7 @@ If you enable the final-draft pass for a web session, Writers Room now saves:
 
 - `transcripts/{YYMMDD}_{title-name}_{run-id}_transcript.txt`
 - `transcripts/{YYMMDD}_{title-name}_{run-id}_brief.html`
+- `transcripts/{YYMMDD}_{title-name}_{run-id}_run-report.md`
 - `final/{YYMMDD}_{title-name}_{run-id}_final.md`
 - `pipelines/{YYMMDD}_{title-name}_{run-id}/` — a directory of per-asset files:
   - `status.md` — editing steps + polish checklist (one structured JSON call)
@@ -136,6 +137,9 @@ uv run pytest -q
 - Voice playback is experimental. The UI labels it explicitly and disables the toggle when no provider is configured.
 - The web client reconnects its WebSocket automatically and replays recent buffered events for the selected session.
 - `dnd` mode disables custom agents for the run so the table stays coherent: one Dungeon Master plus the core writer roster as players.
+- Serious fiction modes (`horror`, `noir`, `literary`, `sci-fi`) leave RIP Tequila Bot off by default; the web toggle can re-enable it deliberately.
+- Live writer turns, Producer verdicts, and final-draft editor passes use strict structured-output contracts. Invalid replies retry once, then fail closed with visible diagnostics instead of contaminating the transcript.
+- Completed web sessions export a run report that records retries, rejected turns, skipped Producer verdicts, editor validation issues, and artifact warnings.
 - Historical phase/fix markdown files were archived to `docs/archive/` to keep the repo surface clean.
 
 ## Key Files

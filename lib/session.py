@@ -15,9 +15,11 @@ from .config import RuntimeConfig
 from .custom_agents import CustomAgentManager
 from .events import EventSeverity, build_error_payload
 from .personalities import (
+    FICTION_JSON_CONTRACT,
     PRODUCER,
     DEFAULT_MODEL,
     STORY_MODES,
+    default_include_marketing_agent,
     get_agent_roster,
     get_producer_mode_criteria,
     get_session_opening_prompt,
@@ -46,6 +48,7 @@ class SessionEvent(str, Enum):
     PRODUCER_VERDICT = "producer_verdict"
     EDITOR_THINKING = "editor_thinking"
     EDITOR_RESPONSE = "editor_response"
+    DIAGNOSTICS_UPDATE = "diagnostics_update"
     ROUND_COMPLETED = "round_completed"
     SESSION_COMPLETED = "session_completed"
     ERROR = "error"
@@ -159,6 +162,8 @@ class SessionOrchestrator:
         self.final_draft_path = None
         self.final_draft_markdown = None
         self.pipeline_dir = None
+        self.run_report_path = None
+        self._reset_diagnostics()
 
     def initialize(self, prompt: str, config: Dict[str, Any]):
         self.config = config
@@ -170,11 +175,16 @@ class SessionOrchestrator:
         self.final_draft_path = None
         self.final_draft_markdown = None
         self.pipeline_dir = None
+        self.run_report_path = None
+        self._reset_diagnostics()
         story_mode = config.get('mode', 'horror')
         if is_dnd_mode(story_mode):
             self.config['include_custom_agents'] = False
             self.config['producer_enabled'] = False
             self.config['produce_final_draft'] = False
+            self.config['include_marketing_agent'] = True
+        elif self.config.get('include_marketing_agent') is None:
+            self.config['include_marketing_agent'] = default_include_marketing_agent(story_mode)
 
         opening_prompt = get_session_opening_prompt(story_mode, prompt)
         notes = (config.get("notes") or "").strip()
@@ -209,21 +219,22 @@ class SessionOrchestrator:
         producer_enabled = config.get('producer_enabled', True)
         story_mode = config.get('mode', 'horror')
         include_custom_agents = config.get('include_custom_agents', True)
+        include_marketing_agent = config.get('include_marketing_agent')
         
         agents = []
-        agent_configs = get_agent_roster(story_mode)
+        agent_configs = get_agent_roster(
+            story_mode,
+            include_marketing_agent=include_marketing_agent,
+        )
 
         dnd_mode = is_dnd_mode(story_mode)
         for agent_config in agent_configs:
             max_tokens = 300
             window_size = 15
-            response_format = None
-            json_key = None
+            response_format = {"type": "json_object"}
             if dnd_mode:
                 max_tokens = 400 if agent_config['name'] == "Dungeon Master" else 300
                 window_size = 8
-                response_format = {"type": "json_object"}
-                json_key = "line"
             agent = Agent(
                 name=agent_config['name'],
                 model=model_override,
@@ -232,7 +243,6 @@ class SessionOrchestrator:
                 max_tokens=max_tokens,
                 window_size=window_size,
                 response_format=response_format,
-                json_key=json_key,
                 runtime_config=self.runtime_config,
             )
             agents.append(
@@ -252,8 +262,9 @@ class SessionOrchestrator:
                 custom_agent = Agent(
                     name=custom.name,
                     model=model_override,
-                    system_prompt=custom.to_system_prompt(""),
+                    system_prompt=custom.to_system_prompt("") + FICTION_JSON_CONTRACT,
                     temperature=temperature,
+                    response_format={"type": "json_object"},
                     runtime_config=self.runtime_config,
                 )
                 agents.append({
@@ -337,6 +348,7 @@ class SessionOrchestrator:
         self.final_draft_path = None
         self.final_draft_markdown = None
         self.pipeline_dir = None
+        self.run_report_path = None
 
         self.emit(SessionEvent.SESSION_RESUMED, {
             'additional_rounds': additional_rounds,
@@ -382,6 +394,49 @@ class SessionOrchestrator:
         payload['story_needs'] = [] if is_dnd_mode(state.mode) else state.get_story_needs()
         return payload
 
+    def _reset_diagnostics(self) -> None:
+        self.diagnostics = {
+            "writer_retries": 0,
+            "writer_rejections": 0,
+            "producer_retries": 0,
+            "producer_skips": 0,
+            "editor_retries": 0,
+            "editor_rejections": 0,
+            "warnings": 0,
+            "issues": [],
+        }
+
+    def _record_diagnostic(self, code: str, message: str, **context: Any) -> None:
+        counter_key = {
+            "writer_retry": "writer_retries",
+            "writer_rejection": "writer_rejections",
+            "producer_retry": "producer_retries",
+            "producer_skip": "producer_skips",
+            "editor_retry": "editor_retries",
+            "editor_rejection": "editor_rejections",
+            "warning": "warnings",
+        }.get(code)
+        if counter_key:
+            self.diagnostics[counter_key] += 1
+
+        issue = {"code": code, "message": message}
+        issue.update({key: value for key, value in context.items() if value is not None})
+        self.diagnostics["issues"].append(issue)
+        self.diagnostics["issues"] = self.diagnostics["issues"][-20:]
+        self.emit(SessionEvent.DIAGNOSTICS_UPDATE, self.build_diagnostics_payload())
+
+    def build_diagnostics_payload(self) -> Dict[str, Any]:
+        return {
+            "writer_retries": self.diagnostics["writer_retries"],
+            "writer_rejections": self.diagnostics["writer_rejections"],
+            "producer_retries": self.diagnostics["producer_retries"],
+            "producer_skips": self.diagnostics["producer_skips"],
+            "editor_retries": self.diagnostics["editor_retries"],
+            "editor_rejections": self.diagnostics["editor_rejections"],
+            "warnings": self.diagnostics["warnings"],
+            "issues": list(self.diagnostics["issues"]),
+        }
+
     def _run_round(self, round_num, total_rounds):
         state = self.story_manager.get_state()
         self.emit(SessionEvent.STORY_STATE_UPDATE, {
@@ -414,6 +469,12 @@ class SessionOrchestrator:
                     self.conversation_history,
                     story_context,
                     name,
+                    record_diagnostic=lambda code, message, agent_name=name, round_value=round_num: self._record_diagnostic(
+                        code,
+                        message,
+                        agent=agent_name,
+                        round=round_value,
+                    ),
                 )
             else:
                 story_context = self.story_manager.state.to_prompt_context()
@@ -422,9 +483,21 @@ class SessionOrchestrator:
                     self.conversation_history,
                     story_context,
                     name,
+                    record_diagnostic=lambda code, message, agent_name=name, round_value=round_num: self._record_diagnostic(
+                        code,
+                        message,
+                        agent=agent_name,
+                        round=round_value,
+                    ),
                 )
 
             if not response.ok:
+                self._record_diagnostic(
+                    "warning",
+                    f"{name} failed during round {round_num}: {response.error}",
+                    agent=name,
+                    round=round_num,
+                )
                 self.emit(
                     SessionEvent.ERROR,
                     build_error_payload(
@@ -532,6 +605,11 @@ class SessionOrchestrator:
             bypass_windowing=True,
         )
         if not producer_result.ok:
+            self._record_diagnostic(
+                "producer_skip",
+                f"Producer call failed in round {round_num}: {producer_result.error}",
+                round=round_num,
+            )
             self.emit(
                 SessionEvent.ERROR,
                 build_error_payload(
@@ -545,6 +623,11 @@ class SessionOrchestrator:
 
         producer_response = producer_result.content.strip()
         if not producer_response:
+            self._record_diagnostic(
+                "producer_skip",
+                f"Producer returned empty structured output in round {round_num}; verdict skipped.",
+                round=round_num,
+            )
             self.emit(
                 SessionEvent.ERROR,
                 build_error_payload(
@@ -556,22 +639,61 @@ class SessionOrchestrator:
             )
             return
 
-        # Try structured JSON first, fall back to regex parsing
-        round_scores = self._parse_producer_json(producer_response, agent_names)
-        if not round_scores:
-            round_scores = parse_producer_scores(producer_response, agent_names)
-        round_scores = complete_producer_scores(round_scores, agent_names)
+        parsed_payload = self._parse_producer_payload(producer_response, agent_names)
+        if parsed_payload is None:
+            self._record_diagnostic(
+                "producer_retry",
+                f"Producer returned malformed structured output in round {round_num}; retrying once.",
+                round=round_num,
+            )
+            correction_context = round_context + [
+                {
+                    "role": "user",
+                    "content": (
+                        "Your last verdict did not match the required JSON contract. "
+                        'Return JSON only with {"assessment": "2-3 sentence overview", '
+                        '"scores": {"Exact Writer Name": 7}}. '
+                        "Include every active writer exactly once."
+                    ),
+                }
+            ]
+            retry_result = self.producer.generate_response(
+                correction_context,
+                story_context=producer_story_context,
+                bypass_windowing=True,
+            )
+            if retry_result.ok:
+                producer_response = retry_result.content.strip()
+                parsed_payload = self._parse_producer_payload(
+                    producer_response,
+                    agent_names,
+                )
+
+        if parsed_payload is None:
+            self._record_diagnostic(
+                "producer_skip",
+                f"Producer failed strict verdict validation in round {round_num}; scoring skipped.",
+                round=round_num,
+            )
+            self.emit(
+                SessionEvent.ERROR,
+                build_error_payload(
+                    f"Skipping Producer scoring for round {round_num}: invalid structured verdict after one retry.",
+                    severity=EventSeverity.RECOVERABLE_ERROR,
+                    agent="The Producer",
+                    round=round_num,
+                ),
+            )
+            return
+
+        round_scores = parsed_payload["scores"]
         for agent_name, score in round_scores.items():
             if agent_name in self.agent_scores:
                 self.agent_scores[agent_name].append(score)
 
-        # Extract a display-friendly string from JSON or use the raw response
-        display_response = producer_response
-        parsed = Agent.parse_json_response(producer_response)
-        if parsed and "assessment" in parsed:
-            assessment = parsed["assessment"]
-            score_lines = [f"{n}: {s}/10" for n, s in round_scores.items()]
-            display_response = f"{assessment}\n\n" + "\n".join(score_lines)
+        assessment = parsed_payload["assessment"]
+        score_lines = [f"{n}: {s}/10" for n, s in round_scores.items()]
+        display_response = f"{assessment}\n\n" + "\n".join(score_lines)
 
         # Calculate leaderboard
         leaderboard = self._calculate_leaderboard()
@@ -612,6 +734,35 @@ class SessionOrchestrator:
             if isinstance(val, (int, float)):
                 scores[name] = max(1, min(10, int(val)))
         return scores if scores else None
+
+    @staticmethod
+    def _parse_producer_payload(
+        raw: str,
+        agent_names: List[str],
+    ) -> Optional[Dict[str, Any]]:
+        """Validate the strict Producer verdict payload."""
+        data = Agent.parse_json_response(raw)
+        if not data:
+            return None
+
+        assessment = data.get("assessment")
+        scores_obj = data.get("scores")
+        if not isinstance(assessment, str) or not assessment.strip():
+            return None
+        if not isinstance(scores_obj, dict):
+            return None
+
+        scores: Dict[str, int] = {}
+        for name in agent_names:
+            value = scores_obj.get(name)
+            if not isinstance(value, (int, float)):
+                return None
+            scores[name] = max(1, min(10, int(value)))
+
+        return {
+            "assessment": assessment.strip(),
+            "scores": scores,
+        }
 
     def _calculate_leaderboard(self):
         leaderboard = []
@@ -661,6 +812,10 @@ class SessionOrchestrator:
         try:
             self.transcript_path = self.save_transcript(artifact_paths.transcript_path)
         except Exception as exc:
+            self._record_diagnostic(
+                "warning",
+                f"Transcript save failed: {exc}",
+            )
             self.emit(
                 SessionEvent.ERROR,
                 build_error_payload(
@@ -676,6 +831,10 @@ class SessionOrchestrator:
                     self.final_draft_markdown,
                 )
             except Exception as exc:
+                self._record_diagnostic(
+                    "warning",
+                    f"Final draft save failed: {exc}",
+                )
                 self.emit(
                     SessionEvent.ERROR,
                     build_error_payload(
@@ -697,6 +856,10 @@ class SessionOrchestrator:
                 final_draft_markdown=self.final_draft_markdown,
             )
         except Exception as exc:
+            self._record_diagnostic(
+                "warning",
+                f"Brief render failed: {exc}",
+            )
             self.emit(
                 SessionEvent.ERROR,
                 build_error_payload(
@@ -715,6 +878,10 @@ class SessionOrchestrator:
                     runtime_config=self.runtime_config,
                 )
             except Exception as exc:
+                self._record_diagnostic(
+                    "warning",
+                    f"Pipeline generation failed: {exc}",
+                )
                 self.emit(
                     SessionEvent.ERROR,
                     build_error_payload(
@@ -723,6 +890,21 @@ class SessionOrchestrator:
                     ),
                 )
                 self.pipeline_dir = None
+
+        try:
+            self.run_report_path = self._save_run_report_markdown(
+                artifact_paths.run_report_path,
+                self._render_run_report_markdown(),
+            )
+        except Exception as exc:
+            self.emit(
+                SessionEvent.ERROR,
+                build_error_payload(
+                    f"Run report save failed: {exc}",
+                    severity=EventSeverity.RECOVERABLE_ERROR,
+                ),
+            )
+            self.run_report_path = None
 
     def save_transcript(self, output_path: str | Path) -> Optional[str]:
         """Persist the web session transcript and return the file path."""
@@ -802,6 +984,10 @@ class SessionOrchestrator:
                 story_state=self.story_manager.get_state() if self.story_manager else None,
                 emit=self.emit,
                 runtime_config=self.runtime_config,
+                record_diagnostic=lambda code, message: self._record_diagnostic(
+                    code,
+                    message,
+                ),
             )
         except Exception as exc:
             self.emit(
@@ -821,6 +1007,53 @@ class SessionOrchestrator:
         target.write_text(markdown, encoding="utf-8")
         return str(target)
 
+    @staticmethod
+    def _save_run_report_markdown(output_path: str | Path, markdown: str) -> str:
+        """Persist the session diagnostics report."""
+        target = Path(output_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markdown, encoding="utf-8")
+        return str(target)
+
+    def _render_run_report_markdown(self) -> str:
+        """Build the exportable run-health report for the completed session."""
+        diagnostics = self.build_diagnostics_payload()
+        state = self.build_story_state_payload() or {}
+        lines = [
+            "# Writers Room Run Report",
+            "",
+            f"- Mode: {self.config.get('mode', 'horror')}",
+            f"- Prompt: {self.config.get('prompt', '')}",
+            f"- Final act: {state.get('current_act', '-')}",
+            f"- Words recorded: {state.get('word_count', 0)}",
+            "",
+            "## Output Health",
+            "",
+            f"- Writer retries: {diagnostics['writer_retries']}",
+            f"- Writer rejections: {diagnostics['writer_rejections']}",
+            f"- Producer retries: {diagnostics['producer_retries']}",
+            f"- Producer verdicts skipped: {diagnostics['producer_skips']}",
+            f"- Editor retries: {diagnostics['editor_retries']}",
+            f"- Editor rejections: {diagnostics['editor_rejections']}",
+            f"- Other warnings: {diagnostics['warnings']}",
+            "",
+            "## Issues",
+            "",
+        ]
+        issues = diagnostics["issues"]
+        if not issues:
+            lines.append("- None recorded.")
+        else:
+            for issue in issues:
+                label_parts = [issue.get("code", "issue")]
+                if issue.get("agent"):
+                    label_parts.append(str(issue["agent"]))
+                if issue.get("round") is not None:
+                    label_parts.append(f"round {issue['round']}")
+                label = " | ".join(label_parts)
+                lines.append(f"- {label}: {issue.get('message', '')}")
+        return "\n".join(lines).strip() + "\n"
+
     def _get_session_summary(self):
         leaderboard = self._calculate_leaderboard()
         winner = leaderboard[0] if leaderboard else None
@@ -836,4 +1069,6 @@ class SessionOrchestrator:
             'brief_path': getattr(self, 'brief_path', None),
             'final_draft_path': getattr(self, 'final_draft_path', None),
             'pipeline_dir': getattr(self, 'pipeline_dir', None),
+            'run_report_path': getattr(self, 'run_report_path', None),
+            'diagnostics': self.build_diagnostics_payload(),
         }

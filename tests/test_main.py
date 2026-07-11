@@ -76,6 +76,21 @@ def test_dnd_roster_prompts_do_not_append_generic_mode_context():
     assert "ATMOSPHERE:" not in roster[0]["system_prompt"]
 
 
+def test_serious_fiction_roster_drops_marketing_agent_by_default():
+    roster_names = [agent["name"] for agent in get_agent_roster("horror")]
+
+    assert "RIP Tequila Bot" not in roster_names
+
+
+def test_marketing_agent_can_be_reenabled_manually():
+    roster_names = [
+        agent["name"]
+        for agent in get_agent_roster("horror", include_marketing_agent=True)
+    ]
+
+    assert "RIP Tequila Bot" in roster_names
+
+
 def test_display_story_state_hides_story_needs_for_dnd(capsys):
     main_module.display_story_state(
         {

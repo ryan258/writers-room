@@ -36,7 +36,7 @@ load_dotenv()
 from lib.config import ConfigError, RuntimeConfig, build_runtime_config, should_skip_api_validation
 from lib.custom_agents import CustomAgentManager, CustomAgent, list_templates
 from lib.events import EventSeverity, build_error_payload
-from lib.personalities import STORY_MODES, DEFAULT_MODEL
+from lib.personalities import STORY_MODES, DEFAULT_MODEL, default_include_marketing_agent
 from lib.session import SessionOrchestrator, SessionEvent
 from lib.voice import get_voice_manager
 
@@ -89,6 +89,7 @@ class SessionRecord:
     last_brief: Optional[str] = None
     last_final_draft: Optional[str] = None
     last_pipeline_dir: Optional[str] = None
+    last_run_report: Optional[str] = None
     created_at: float = field(default_factory=time.monotonic)
     updated_at: float = field(default_factory=time.monotonic)
 
@@ -161,6 +162,7 @@ class SessionManager:
                 "last_brief": record.last_brief,
                 "last_final_draft": record.last_final_draft,
                 "last_pipeline_dir": record.last_pipeline_dir,
+                "last_run_report": record.last_run_report,
                 "created_at": record.created_at,
                 "updated_at": record.updated_at,
             }
@@ -216,6 +218,7 @@ class SessionManager:
             record.last_brief = None
             record.last_final_draft = None
             record.last_pipeline_dir = None
+            record.last_run_report = None
             record.touch()
 
     def mark_active(self, session_id: str, active: bool) -> None:
@@ -244,6 +247,7 @@ class SessionManager:
             record.last_brief = getattr(orchestrator, "brief_path", None)
             record.last_final_draft = getattr(orchestrator, "final_draft_path", None)
             record.last_pipeline_dir = getattr(orchestrator, "pipeline_dir", None)
+            record.last_run_report = getattr(orchestrator, "run_report_path", None)
             record.touch()
 
     def set_artifact_paths(
@@ -254,6 +258,7 @@ class SessionManager:
         brief: Optional[str] = None,
         final_draft: Optional[str] = None,
         pipeline_dir: Optional[str] = None,
+        run_report: Optional[str] = None,
     ) -> None:
         with self._lock:
             record = self._sessions.get(session_id)
@@ -263,6 +268,7 @@ class SessionManager:
             record.last_brief = brief
             record.last_final_draft = final_draft
             record.last_pipeline_dir = pipeline_dir
+            record.last_run_report = run_report
             record.touch()
 
     def cleanup_stale_sessions(self) -> List[str]:
@@ -489,6 +495,25 @@ def _is_allowed_transcript_path(candidate: Path) -> bool:
     return True
 
 
+def _is_allowed_run_report_path(candidate: Path) -> bool:
+    """Only serve generated Markdown run reports from the transcripts directory."""
+    try:
+        resolved = candidate.resolve()
+        transcripts_root = TRANSCRIPTS_DIR.resolve()
+    except OSError:
+        return False
+
+    if resolved.suffix.lower() != ".md":
+        return False
+
+    try:
+        resolved.relative_to(transcripts_root)
+    except ValueError:
+        return False
+
+    return True
+
+
 def _resolve_pipeline_index(pipeline_dir: str | Path) -> Path | None:
     """Return the ``index.md`` path for a pipeline directory, if it's allowed."""
     try:
@@ -586,6 +611,7 @@ class StartRequest(BaseModel):
     mode: StoryMode = "horror"
     voice_enabled: bool = False
     include_custom_agents: bool = True
+    include_marketing_agent: Optional[bool] = None
     produce_final_draft: bool = False
     model: Optional[str] = None
 
@@ -654,7 +680,10 @@ async def start_session(req: StartRequest):
     if req.mode == "dnd":
         config["producer_enabled"] = False
         config["include_custom_agents"] = False
+        config["include_marketing_agent"] = True
         config["produce_final_draft"] = False
+    elif config.get("include_marketing_agent") is None:
+        config["include_marketing_agent"] = default_include_marketing_agent(req.mode)
 
     session = session_manager.create_session()
 
@@ -729,6 +758,7 @@ async def get_status(request: Request):
     story_state = None
     config = {}
     agent_roster = []
+    diagnostics = {}
 
     orch = snapshot.get("orchestrator") if snapshot else None
     if orch:
@@ -743,6 +773,7 @@ async def get_status(request: Request):
             }
             for agent in getattr(orch, "agents", [])
         ]
+        diagnostics = orch.build_diagnostics_payload()
 
     return {
         "session_id": snapshot.get("session_id") if snapshot else None,
@@ -755,6 +786,8 @@ async def get_status(request: Request):
         "last_brief": snapshot.get("last_brief") if snapshot else None,
         "last_final_draft": snapshot.get("last_final_draft") if snapshot else None,
         "last_pipeline_dir": snapshot.get("last_pipeline_dir") if snapshot else None,
+        "last_run_report": snapshot.get("last_run_report") if snapshot else None,
+        "diagnostics": diagnostics,
     }
 
 
@@ -828,6 +861,24 @@ async def get_latest_pipeline_index(request: Request):
         )
 
     return FileResponse(str(index_path), media_type="text/markdown")
+
+
+@app.get("/reports/latest", response_class=FileResponse)
+async def get_latest_run_report(request: Request):
+    """Return the most recent generated run-health Markdown file."""
+    snapshot = get_session_snapshot_for_request(request)
+    report_path = snapshot.get("last_run_report") if snapshot else None
+    if not report_path:
+        return JSONResponse({"error": "No run report has been generated yet."}, status_code=404)
+
+    md_path = Path(report_path)
+    if not _is_allowed_run_report_path(md_path):
+        return JSONResponse({"error": "Invalid run report path."}, status_code=403)
+
+    if not md_path.exists():
+        return JSONResponse({"error": "The latest run report could not be found on disk."}, status_code=404)
+
+    return FileResponse(str(md_path), media_type="text/markdown")
 
 
 @app.get("/api/modes")

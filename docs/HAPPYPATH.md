@@ -90,7 +90,9 @@ In the web UI:
    [`docs/demos.md`](demos.md).
 3. Leave the defaults: `rounds=3`, `temperature=0.9`,
    `producer_enabled=true`, `fire_worst=false`, `voice_enabled=false`,
-   `include_custom_agents=true`.
+   `include_custom_agents=true`. Serious fiction modes keep
+   `include_marketing_agent=false` unless you deliberately turn RIP Tequila
+   Bot back on.
 4. Click **Start**.
 
 The orchestrator runs in a background thread. The browser receives live
@@ -102,9 +104,11 @@ For a non-D&D mode, each round is:
 
 1. **Story State update** — the Center Table is recomputed and broadcast.
 2. **Agents write in turn** — Rod Serling, Stephen King, H.P. Lovecraft,
-   Jorge Luis Borges, Robert Stack, RIP Tequila Bot, plus any active
-   custom agents from `lib/custom_agents.py`.
+   Jorge Luis Borges, Robert Stack, RIP Tequila Bot when enabled, plus any
+   active custom agents from `lib/custom_agents.py`.
 3. **The Producer scores** — each agent gets a 1–10 with a one-line reason.
+   If the verdict fails its strict structured-output contract twice, the
+   round's scoring pass is skipped and logged instead of inventing scores.
 4. **Leaderboard updates** — visible in the UI sidebar.
 
 For D&D mode the loop is different: a DM frames the scene, each player
@@ -118,6 +122,8 @@ When all rounds complete:
 - The full transcript is written to `transcripts/{YYMMDD}_{title-name}_{run-id}_transcript.txt`
 - A rendered HTML brief is written to
   `transcripts/{YYMMDD}_{title-name}_{run-id}_brief.html` and surfaced at `/briefs/latest`
+- A run-health report is written to
+  `transcripts/{YYMMDD}_{title-name}_{run-id}_run-report.md` and surfaced at `/reports/latest`
 - If you enabled **Produce final draft** before launching (non-D&D only),
   a synthesized short story is written to
   `final/{YYMMDD}_{title-name}_{run-id}_final.md` and served at `/drafts/latest`.
@@ -135,8 +141,9 @@ When all rounds complete:
   `/api/continue` to extend it for more rounds without losing the Story
   State
 
-In the UI, click **View Brief** to see the formatted recap, or open the
-`transcripts/`, `final/`, and `pipelines/` directories directly.
+In the UI, open the artifact links for the brief, transcript, final draft,
+pipeline index, or run report. The Session Health panel mirrors the same
+retry/rejection/skipped-verdict signals live during the run.
 
 ## 9. (Optional) Continue the session
 

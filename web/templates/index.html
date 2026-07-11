@@ -123,6 +123,10 @@
                             <span>Include custom agents</span>
                         </label>
                         <label class="toggle">
+                            <input type="checkbox" id="include-marketing-agent">
+                            <span>Include RIP Tequila Bot</span>
+                        </label>
+                        <label class="toggle">
                             <input type="checkbox" id="produce-final-draft">
                             <span>Produce final draft</span>
                         </label>
@@ -131,6 +135,7 @@
                     <div class="mode-notes">
                         <p id="producer-note">Producer scoring stays on for fiction rooms where critique sharpens the draft.</p>
                         <p id="custom-agent-note">Custom agents can join non-D&amp;D rooms if you want a line editor, lore fiend, or continuity cop in the mix.</p>
+                        <p id="marketing-agent-note">The comic-relief seat stays available, but serious modes leave it off by default so tone survives first contact.</p>
                         <p id="voice-note">Voice playback is experimental. Configure OpenAI or ElevenLabs keys before enabling it.</p>
                         <p id="final-draft-note">After the last round, the Editor runs a two-pass synthesis (structural then line) and saves a publishable short story alongside the brief. Adds time and tokens; disabled in D&amp;D mode.</p>
                     </div>
@@ -225,6 +230,48 @@
                             <span class="label" id="state-needs-label">Story need</span>
                             <span id="state-needs" class="value needs-text">-</span>
                         </div>
+                    </div>
+                </section>
+
+                <section class="panel diagnostics-panel hidden" id="diagnostics-panel">
+                    <div class="panel-heading">
+                        <div>
+                            <div class="eyebrow">Session Health</div>
+                            <h2>Output Integrity</h2>
+                        </div>
+                        <p>Retries, rejected content, skipped verdicts, and validation trouble stay visible here.</p>
+                    </div>
+
+                    <div class="diagnostics-grid">
+                        <div class="diagnostic-stat">
+                            <span class="label">Writer retries</span>
+                            <strong id="diag-writer-retries">0</strong>
+                        </div>
+                        <div class="diagnostic-stat">
+                            <span class="label">Rejected turns</span>
+                            <strong id="diag-writer-rejections">0</strong>
+                        </div>
+                        <div class="diagnostic-stat">
+                            <span class="label">Producer retries</span>
+                            <strong id="diag-producer-retries">0</strong>
+                        </div>
+                        <div class="diagnostic-stat">
+                            <span class="label">Skipped verdicts</span>
+                            <strong id="diag-producer-skips">0</strong>
+                        </div>
+                        <div class="diagnostic-stat">
+                            <span class="label">Editor retries</span>
+                            <strong id="diag-editor-retries">0</strong>
+                        </div>
+                        <div class="diagnostic-stat">
+                            <span class="label">Editor rejects</span>
+                            <strong id="diag-editor-rejections">0</strong>
+                        </div>
+                    </div>
+
+                    <div class="diagnostics-issues hidden" id="diagnostics-issues">
+                        <h3>Recent Issues</h3>
+                        <ul id="diagnostics-issue-list"></ul>
                     </div>
                 </section>
 

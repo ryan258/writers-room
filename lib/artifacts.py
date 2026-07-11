@@ -21,6 +21,7 @@ class ArtifactPaths:
     title_slug: str
     transcript_path: Path
     brief_path: Path
+    run_report_path: Path
     final_draft_path: Path
     pipeline_dir: Path
 
@@ -90,6 +91,7 @@ def build_artifact_paths(
         title_slug=title_slug,
         transcript_path=transcript_root / f"{base_name}_transcript.txt",
         brief_path=transcript_root / f"{base_name}_brief.html",
+        run_report_path=transcript_root / f"{base_name}_run-report.md",
         final_draft_path=final_root / f"{base_name}_final.md",
         pipeline_dir=pipeline_root / base_name,
     )

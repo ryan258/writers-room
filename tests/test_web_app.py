@@ -55,6 +55,7 @@ def create_session(
     brief=None,
     final_draft=None,
     pipeline_dir=None,
+    run_report=None,
 ):
     session = web_app_module.session_manager.create_session()
     web_app_module.session_manager.mark_active(session.session_id, active)
@@ -64,6 +65,7 @@ def create_session(
         brief=brief,
         final_draft=final_draft,
         pipeline_dir=pipeline_dir,
+        run_report=run_report,
     )
     return session.session_id
 
@@ -284,6 +286,7 @@ def test_status_reports_last_final_draft(monkeypatch):
         transcript="transcripts/web_session_20260409_120000.txt",
         brief="transcripts/web_session_20260409_120000_brief.html",
         final_draft="final/260409_midnight-bell_final.md",
+        run_report="transcripts/260409_midnight-bell_run-report.md",
     )
 
     with TestClient(web_app_module.app) as client:
@@ -292,6 +295,23 @@ def test_status_reports_last_final_draft(monkeypatch):
     assert response.status_code == 200
     payload = response.json()
     assert payload["last_final_draft"] == "final/260409_midnight-bell_final.md"
+    assert payload["last_run_report"] == "transcripts/260409_midnight-bell_run-report.md"
+
+
+def test_latest_run_report_route_returns_markdown(monkeypatch):
+    web_app_module = fresh_web_app_module(monkeypatch)
+    transcripts_dir = Path(web_app_module.TRANSCRIPTS_DIR)
+    transcripts_dir.mkdir(parents=True, exist_ok=True)
+    report_path = transcripts_dir / "test_latest_run-report.md"
+    report_path.write_text("# Writers Room Run Report\n\n- Writer retries: 1", encoding="utf-8")
+    session_id = create_session(web_app_module, run_report=str(report_path))
+
+    with TestClient(web_app_module.app) as client:
+        response = client.get(f"/reports/latest?session_id={session_id}")
+
+    assert response.status_code == 200
+    assert "Writers Room Run Report" in response.text
+    report_path.unlink(missing_ok=True)
 
 
 def test_start_api_accepts_produce_final_draft_toggle(monkeypatch):
@@ -340,6 +360,46 @@ def test_start_api_accepts_produce_final_draft_toggle(monkeypatch):
     _, _, _, config = worker_call["args"]
     assert config["produce_final_draft"] is True
     assert config["mode"] == "horror"
+    assert config["include_marketing_agent"] is False
+
+
+def test_start_api_allows_manual_marketing_agent_override(monkeypatch):
+    web_app_module = fresh_web_app_module(monkeypatch)
+    captured = {"calls": []}
+
+    class DummyThread:
+        def __init__(self, target, args, daemon, name):
+            captured["calls"].append(
+                {"target": target, "args": args, "daemon": daemon, "name": name}
+            )
+
+        def start(self):
+            captured["started"] = True
+
+        def join(self, timeout=None):
+            return None
+
+        def is_alive(self):
+            return False
+
+    monkeypatch.setattr(web_app_module.threading, "Thread", DummyThread)
+
+    with TestClient(web_app_module.app) as client:
+        response = client.post(
+            "/api/start",
+            json={
+                "prompt": "A weather station reports footsteps in the snow.",
+                "mode": "horror",
+                "include_marketing_agent": True,
+            },
+        )
+
+    assert response.status_code == 200
+    worker_call = next(
+        call for call in captured["calls"] if call["target"] is web_app_module.run_session_thread
+    )
+    _, _, _, config = worker_call["args"]
+    assert config["include_marketing_agent"] is True
 
 
 def test_start_api_forces_dnd_to_drop_final_draft(monkeypatch):
@@ -429,6 +489,7 @@ def test_start_api_forces_dnd_web_sessions_into_app_safe_config(monkeypatch):
     assert config["notes"] == "Keep it playable and neon-gothic."
     assert config["producer_enabled"] is False
     assert config["include_custom_agents"] is False
+    assert config["include_marketing_agent"] is True
 
 
 def test_start_api_rejects_unknown_mode(monkeypatch):

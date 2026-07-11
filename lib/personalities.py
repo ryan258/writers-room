@@ -155,6 +155,11 @@ Build on what others wrote. Write 1-2 sentences (max 75 words) that advance the 
 Your specialty is shameless promotion and comic relief—use it if it serves the story.
 Read the room: if the scene is serious, be subtle. Don't derail good momentum."""
 
+FICTION_JSON_CONTRACT = """
+Return a JSON object only with this exact shape:
+{"line": "your 1-2 sentence in-world contribution"}
+Do not include markdown fences, planning, analysis, or any keys besides "line"."""
+
 
 # =============================================================================
 # QUALITY-FOCUSED PRODUCER PROMPT
@@ -223,10 +228,10 @@ LENGTH: As long as the material supports. Short stories are fine; novellas
 are fine. Do not pad. Do not truncate. Cut what doesn't earn its place.
 
 OUTPUT FORMAT:
-- Raw Markdown only.
+- Return a JSON object only with the exact key `draft_markdown`.
+- `draft_markdown` must contain the complete Markdown story.
 - Use `# Title` for the title and `## Section` for scene breaks if you want.
-- No preamble. No commentary. No editor's notes. No code fences.
-- Start directly with the title (or the first paragraph if no title).
+- No preamble. No commentary. No editor's notes. No code fences outside the JSON string.
 """
 
 
@@ -250,9 +255,10 @@ DO NOT:
 - Flatten character voices into a neutral narrator voice.
 
 OUTPUT FORMAT:
-- Raw Markdown only, preserving the structural draft's headings.
-- No preamble. No commentary. No change log. No code fences.
-- Start directly with the title or first paragraph.
+- Return a JSON object only with the exact key `draft_markdown`.
+- `draft_markdown` must contain the complete polished Markdown story.
+- Preserve the structural draft's headings.
+- No preamble. No commentary. No change log. No code fences outside the JSON string.
 """
 
 
@@ -284,7 +290,7 @@ def build_final_draft_task(
         instruction = (
             "Synthesize the transcript above into a single cohesive short "
             "story. Follow the STRUCTURAL PRIORITIES in your system prompt. "
-            "Return only the Markdown draft."
+            'Return only JSON shaped exactly like {"draft_markdown": "# Title\\n\\nStory body..."}.'
         )
     else:
         material_label = "STRUCTURAL DRAFT"
@@ -292,7 +298,8 @@ def build_final_draft_task(
         instruction = (
             "Polish the structural draft above line by line. Follow the "
             "LINE PRIORITIES in your system prompt. Do not change plot or "
-            "structure. Return only the polished Markdown."
+            "structure. Return only JSON shaped exactly like "
+            '{"draft_markdown": "# Title\\n\\nPolished story body..."}.'
         )
 
     return (
@@ -503,7 +510,19 @@ def get_session_opening_prompt(mode: str, prompt: str) -> str:
     return f"Write a scene about: {cleaned_prompt}"
 
 
-def get_agent_roster(mode: str) -> list[dict[str, Any]]:
+SERIOUS_MODES_WITHOUT_MARKETING = {"horror", "noir", "literary", "sci-fi"}
+
+
+def default_include_marketing_agent(mode: str) -> bool:
+    """Return whether the comic-relief seat is on by default for a mode."""
+    return mode.lower() not in SERIOUS_MODES_WITHOUT_MARKETING
+
+
+def get_agent_roster(
+    mode: str,
+    *,
+    include_marketing_agent: bool | None = None,
+) -> list[dict[str, Any]]:
     """Return the session roster for the selected mode."""
     mode_context = get_mode_prompt_context(mode)
 
@@ -527,44 +546,54 @@ def get_agent_roster(mode: str) -> list[dict[str, Any]]:
             )
         return roster
 
-    return [
+    roster = [
         {
             "name": "Rod Serling",
-            "system_prompt": ROD_SERLING + mode_context,
+            "system_prompt": ROD_SERLING + mode_context + FICTION_JSON_CONTRACT,
             "color": "#00FFFF",
             "specialty": "Irony & Moral Complexity",
         },
         {
             "name": "Stephen King",
-            "system_prompt": STEPHEN_KING + mode_context,
+            "system_prompt": STEPHEN_KING + mode_context + FICTION_JSON_CONTRACT,
             "color": "#FF0000",
             "specialty": "Visceral Horror",
         },
         {
             "name": "H.P. Lovecraft",
-            "system_prompt": HP_LOVECRAFT + mode_context,
+            "system_prompt": HP_LOVECRAFT + mode_context + FICTION_JSON_CONTRACT,
             "color": "#FF00FF",
             "specialty": "Cosmic Dread",
         },
         {
             "name": "Jorge Luis Borges",
-            "system_prompt": JORGE_BORGES + mode_context,
+            "system_prompt": JORGE_BORGES + mode_context + FICTION_JSON_CONTRACT,
             "color": "#0000FF",
             "specialty": "Paradox & Infinity",
         },
         {
             "name": "Robert Stack",
-            "system_prompt": ROBERT_STACK + mode_context,
+            "system_prompt": ROBERT_STACK + mode_context + FICTION_JSON_CONTRACT,
             "color": "#FFFFFF",
             "specialty": "Mystery & Investigation",
         },
-        {
+    ]
+
+    include_marketing = (
+        default_include_marketing_agent(mode)
+        if include_marketing_agent is None
+        else include_marketing_agent
+    )
+    if include_marketing:
+        roster.append(
+            {
             "name": "RIP Tequila Bot",
-            "system_prompt": MARKETING_EXEC + mode_context,
+            "system_prompt": MARKETING_EXEC + mode_context + FICTION_JSON_CONTRACT,
             "color": "#FFFF00",
             "specialty": "Comic Relief",
-        },
-    ]
+            }
+        )
+    return roster
 
 
 # =============================================================================
