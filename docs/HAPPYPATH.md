@@ -246,4 +246,4 @@ The happy path deliberately avoids:
 
 If anything off the happy path bites you, check
 [`docs/architecture/`](architecture/) for the deeper context, or
-[`AGENTS.md`](../AGENTS.md) for repo-wide review and GitNexus rules.
+[`AGENTS.md`](../AGENTS.md) for repo-wide review and repository-safety rules.
