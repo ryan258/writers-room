@@ -5,7 +5,7 @@
 - **Backend:** FastAPI, Uvicorn
 - **Templating/UI:** Jinja2 templates plus vanilla JavaScript and native WebSockets. No JS frameworks.
 - **Styling:** Vanilla CSS using the Candlelight palette.
-- **Persistence:** Local JSON/text files for agents and transcripts.
+- **Persistence:** Local JSON/text files for agents, transcripts, and atomic recovery checkpoints in `transcripts/.checkpoints/`.
 - **LLM Integrations:** `openai` >= 1.0.0 against the OpenRouter API
 - **Optional Voice:** OpenAI TTS, ElevenLabs, or `pyttsx3`
 

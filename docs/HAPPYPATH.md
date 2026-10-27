@@ -241,8 +241,10 @@ The happy path deliberately avoids:
 - **Multi-tenant use** — live session records are still process-local.
   The server can track multiple session IDs at once, but it is not hardened
   for untrusted public multi-user deployment.
-- **Resuming over a server restart** — sessions are in-memory; restarting
-  `start.sh` drops the orchestrator. Transcripts on disk still survive.
+- **Resuming over a server restart** — while atomic checkpoints in
+  `transcripts/.checkpoints/` allow explicit recovery of an inactive room
+  after a stop, the happy path assumes a continuous session from start to
+  finish without process interruption.
 
 If anything off the happy path bites you, check
 [`docs/architecture/`](architecture/) for the deeper context, or

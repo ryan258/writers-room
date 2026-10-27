@@ -7,6 +7,7 @@ Writers Room is shippable in its current form:
 - CLI and web UI are both operational
 - Custom agents support create, edit, delete, and active/inactive toggling
 - Web sessions now save transcripts to `transcripts/`
+- Process-stop recovery preserves accepted turns via atomic checkpoints in `transcripts/.checkpoints/`
 - A real pytest suite covers the core library and API paths
 - Setup and assistant-facing docs now match the codebase
 
@@ -17,6 +18,7 @@ Writers Room is shippable in its current form:
 - Six genre modes
 - Shared Center Table story-state management
 - Custom agent management
+- Process-stop recovery with explicit continuation
 - Best-effort experimental voice playback
 
 ## Post-Ship Enhancements

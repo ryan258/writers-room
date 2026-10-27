@@ -148,6 +148,26 @@ uv run pytest -q
 - [`start.sh`](/Users/ryanjohnson/Projects/writers-room/start.sh): default launcher for the web studio (`--cli` for terminal mode)
 - [`start_web.sh`](/Users/ryanjohnson/Projects/writers-room/start_web.sh): `uv`-first web launcher with venv/pip fallback
 - [`lib/agents.py`](/Users/ryanjohnson/Projects/writers-room/lib/agents.py): OpenRouter client and context trimming
+- [`lib/checkpoints.py`](/Users/ryanjohnson/Projects/writers-room/lib/checkpoints.py): atomic, credential-free recovery checkpoint persistence
 - [`lib/session.py`](/Users/ryanjohnson/Projects/writers-room/lib/session.py): web session lifecycle, producer scoring, transcript persistence
 - [`web/static/js/app.js`](/Users/ryanjohnson/Projects/writers-room/web/static/js/app.js): WebSocket client, UI event handling, audio queue
+- [`tests/test_checkpoint_recovery.py`](/Users/ryanjohnson/Projects/writers-room/tests/test_checkpoint_recovery.py): recovery validation across process stops and restarts
 - [`tests/test_web_app.py`](/Users/ryanjohnson/Projects/writers-room/tests/test_web_app.py): API coverage for custom-agent CRUD
+
+
+### Recovery after a process stop
+
+Accepted writer turns and producer verdicts are atomically saved in private JSON
+checkpoints under `transcripts/.checkpoints/` before another voice/provider call.
+On a web restart, a valid saved room is shown inactive. **Continue is explicit**:
+it starts the next new round using the current agent configuration and keeps the
+partial round as context. It never automatically replays an interrupted request.
+A response lost before its checkpoint cannot be recovered, and this is not an
+exactly-once provider guarantee. Corrupt checkpoints are retained untouched.
+
+Checkpoints include session text/settings, not API keys, runtime credentials or
+raw diagnostic errors. Keep the data folder private like the transcripts. The
+web app uses one local process; concurrent server processes sharing a data folder
+are not supported. Set `WRITERS_ROOM_DATA_DIR` for an isolated/recovery data root.
+CLI/library recovery is available via `SessionOrchestrator.from_checkpoint(...)`
+with the current runtime configuration, followed by explicit `resume(rounds)`.
