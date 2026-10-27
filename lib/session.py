@@ -3,6 +3,9 @@ Session Orchestration for Writers Room.
 """
 import threading
 import re
+import uuid
+
+from .checkpoints import CONFIG_KEYS, read_checkpoint, restore_story_state, write_checkpoint
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -163,6 +166,7 @@ class SessionOrchestrator:
         self.final_draft_markdown = None
         self.pipeline_dir = None
         self.run_report_path = None
+        self.checkpoint_path = None
         self._reset_diagnostics()
 
     def initialize(self, prompt: str, config: Dict[str, Any]):
@@ -199,6 +203,12 @@ class SessionOrchestrator:
         self.agent_scores = {agent['name']: [] for agent in self.agents}
         self.voice_enabled = config.get('voice_enabled', False) and VOICE_AVAILABLE
         
+        run_id = self.config.setdefault("artifact_run_id", uuid.uuid4().hex)
+        if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id):
+            run_id = uuid.uuid4().hex
+        self.checkpoint_path = Path(self.config.get("transcript_dir", "transcripts")) / ".checkpoints" / f"{run_id}.json"
+        self._save_checkpoint()
+
         # Initial emit
         self.emit(SessionEvent.SESSION_STARTED, {
             'prompt': prompt,
@@ -208,6 +218,47 @@ class SessionOrchestrator:
             'mode_info': STORY_MODES.get(story_mode, {}),
             'agent_roster': self._get_agent_roster_payload(),
         })
+
+    def _save_checkpoint(self):
+        """Save accepted work before the next provider/voice call or UI event."""
+        if self.checkpoint_path is None or self.story_manager is None:
+            return
+        write_checkpoint(self.checkpoint_path, {
+            "schema": 1,
+            "session_id": self.checkpoint_path.stem,
+            "config": {key: value for key, value in self.config.items() if key in CONFIG_KEYS},
+            "conversation_history": self.conversation_history,
+            "story_state": self.story_manager.get_state().to_dict(),
+            "producer_feedback": self.producer_feedback,
+            "agent_scores": self.agent_scores,
+        })
+
+    @classmethod
+    def from_checkpoint(cls, path, event_callback, runtime_config=None, *, output_dirs=None):
+        """Prepare an inactive room; only explicit resume may generate new turns.
+
+        A partial round is retained. Resume starts a NEW round, never replays the
+        interrupted provider request, and uses the current agent configuration.
+        """
+        path = Path(path)
+        data = read_checkpoint(path)
+        instance = cls(event_callback, runtime_config=runtime_config)
+        instance.config = dict(data["config"])
+        transcript_root = path.parent.parent
+        instance.config.update(output_dirs or {"transcript_dir": str(transcript_root), "final_dir": str(transcript_root.parent / "final"), "pipeline_dir": str(transcript_root.parent / "pipelines")})
+        instance.config["artifact_run_id"] = path.stem
+        instance.conversation_history = data["conversation_history"]
+        state = restore_story_state(data["story_state"])
+        instance.story_manager = StoryStateManager(premise=state.premise, mode=state.mode)
+        instance.story_manager.state = state
+        instance.producer_feedback = data["producer_feedback"]
+        instance.agent_scores = data["agent_scores"]
+        instance.agents, instance.producer = instance._initialize_agents(instance.config)
+        for agent in instance.agents:
+            instance.agent_scores.setdefault(agent["name"], [])
+        instance.voice_enabled = bool(instance.config.get("voice_enabled")) and VOICE_AVAILABLE
+        instance.checkpoint_path = path
+        return instance
 
     def stop(self):
         self.active = False
@@ -532,6 +583,7 @@ class SessionOrchestrator:
                 "name": name,
                 "round": round_num,
             })
+            self._save_checkpoint()
             
             audio_data = None
             if self.voice_enabled:
@@ -698,6 +750,13 @@ class SessionOrchestrator:
         # Calculate leaderboard
         leaderboard = self._calculate_leaderboard()
 
+        self.producer_feedback.append({
+            'round': round_num,
+            'response': display_response,
+            'scores': round_scores,
+        })
+        self._save_checkpoint()
+
         producer_audio = None
         if self.voice_enabled:
             try:
@@ -712,11 +771,6 @@ class SessionOrchestrator:
             'round': round_num,
             'audio': producer_audio[0] if producer_audio else None,
             'audio_mime': producer_audio[1] if producer_audio else None
-        })
-        self.producer_feedback.append({
-            'round': round_num,
-            'response': display_response,
-            'scores': round_scores,
         })
 
     @staticmethod
@@ -796,6 +850,13 @@ class SessionOrchestrator:
 
     def _persist_session_artifacts(self) -> None:
         """Generate and persist transcript, brief, final draft, and pipeline."""
+        try:
+            self._save_checkpoint()
+        except OSError:
+            self.emit(SessionEvent.ERROR, build_error_payload(
+                "Recovery checkpoint could not be saved. Download or copy this session before closing.",
+                severity=EventSeverity.FATAL_ERROR,
+            ))
         title = (
             extract_markdown_title(self.final_draft_markdown or "")
             or self.config.get("prompt")
