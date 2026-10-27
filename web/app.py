@@ -26,9 +26,10 @@ from pydantic import BaseModel, Field
 
 # Add repo root to path for lib imports
 ROOT_DIR = Path(__file__).resolve().parents[1]
-TRANSCRIPTS_DIR = ROOT_DIR / "transcripts"
-FINAL_DIR = ROOT_DIR / "final"
-PIPELINES_DIR = ROOT_DIR / "pipelines"
+DATA_DIR = Path(os.getenv("WRITERS_ROOM_DATA_DIR", str(ROOT_DIR)))
+TRANSCRIPTS_DIR = DATA_DIR / "transcripts"
+FINAL_DIR = DATA_DIR / "final"
+PIPELINES_DIR = DATA_DIR / "pipelines"
 sys.path.append(str(ROOT_DIR))
 
 load_dotenv()
@@ -38,6 +39,7 @@ from lib.custom_agents import CustomAgentManager, CustomAgent, list_templates
 from lib.events import EventSeverity, build_error_payload
 from lib.personalities import STORY_MODES, DEFAULT_MODEL, default_include_marketing_agent
 from lib.session import SessionOrchestrator, SessionEvent
+from lib.checkpoints import read_checkpoint
 from lib.voice import get_voice_manager
 
 
@@ -85,6 +87,8 @@ class SessionRecord:
     orchestrator: Optional[SessionOrchestrator] = None
     thread: Optional[threading.Thread] = None
     active: bool = False
+    checkpoint_path: Optional[Path] = None
+    recovered_metadata: Optional[Dict[str, Any]] = None
     last_transcript: Optional[str] = None
     last_brief: Optional[str] = None
     last_final_draft: Optional[str] = None
@@ -120,6 +124,7 @@ class SessionManager:
         completed_session_retention_seconds: float = DEFAULT_COMPLETED_SESSION_RETENTION_SECONDS,
         stale_session_timeout_seconds: float = DEFAULT_STALE_SESSION_TIMEOUT_SECONDS,
         thread_join_timeout_seconds: float = DEFAULT_THREAD_JOIN_TIMEOUT_SECONDS,
+        checkpoint_dir: Optional[Path] = None,
     ) -> None:
         self._lock = threading.RLock()
         self._sessions: Dict[str, SessionRecord] = {}
@@ -127,6 +132,20 @@ class SessionManager:
         self._completed_session_retention_seconds = completed_session_retention_seconds
         self._stale_session_timeout_seconds = stale_session_timeout_seconds
         self._thread_join_timeout_seconds = thread_join_timeout_seconds
+        recoveries = []
+        if checkpoint_dir is not None and checkpoint_dir.is_dir():
+            for path in checkpoint_dir.glob("*.json"):
+                try:
+                    data = read_checkpoint(path)
+                    recoveries.append((path.stat().st_mtime_ns, path, data))
+                except (OSError, ValueError, TypeError):
+                    # Preserve damaged/unrecognized files without attempting a repair.
+                    continue
+        for _, path, data in sorted(recoveries, key=lambda item: (item[0], item[1].name)):
+            record = SessionRecord(session_id=path.stem, checkpoint_path=path,
+                recovered_metadata={"config": data["config"], "story_state": data["story_state"]})
+            self._sessions[path.stem] = record
+            self._latest_session_id = path.stem
 
     def create_session(self) -> SessionRecord:
         session_id = uuid.uuid4().hex
@@ -158,6 +177,8 @@ class SessionManager:
                 "orchestrator": record.orchestrator,
                 "thread": record.thread,
                 "active": record.active,
+                "checkpoint_path": record.checkpoint_path,
+                "recovered_metadata": record.recovered_metadata,
                 "last_transcript": record.last_transcript,
                 "last_brief": record.last_brief,
                 "last_final_draft": record.last_final_draft,
@@ -166,6 +187,15 @@ class SessionManager:
                 "created_at": record.created_at,
                 "updated_at": record.updated_at,
             }
+
+    def reserve_continuation(self, session_id: str) -> bool:
+        with self._lock:
+            record = self._sessions.get(session_id)
+            if record is None or record.active:
+                return False
+            record.active = True
+            record.touch()
+            return True
 
     def get_orchestrator(self, session_id: Optional[str]) -> Optional[SessionOrchestrator]:
         with self._lock:
@@ -180,6 +210,8 @@ class SessionManager:
             if record is None:
                 return
             record.orchestrator = orchestrator
+            record.recovered_metadata = None
+            record.checkpoint_path = getattr(orchestrator, "checkpoint_path", None) or record.checkpoint_path
             record.active = True
             record.touch()
 
@@ -312,8 +344,20 @@ class SessionManager:
                     continue
                 if now - record.updated_at <= self._completed_session_retention_seconds:
                     continue
-                del self._sessions[session_id]
-                removed.append(session_id)
+                checkpoint = getattr(record.orchestrator, "checkpoint_path", None) or record.checkpoint_path
+                if checkpoint is not None and checkpoint.is_file():
+                    try:
+                        data = read_checkpoint(checkpoint)
+                    except (OSError, ValueError, TypeError):
+                        record.touch()
+                        continue
+                    record.orchestrator = None
+                    record.checkpoint_path = checkpoint
+                    record.recovered_metadata = {"config": data["config"], "story_state": data["story_state"]}
+                    record.touch()
+                else:
+                    del self._sessions[session_id]
+                    removed.append(session_id)
 
             if self._latest_session_id not in self._sessions:
                 self._latest_session_id = next(reversed(self._sessions), None) if self._sessions else None
@@ -432,7 +476,7 @@ class ConnectionManager:
             self._event_counters.pop(session_id, None)
 
 
-session_manager = SessionManager()
+session_manager = SessionManager(checkpoint_dir=TRANSCRIPTS_DIR / ".checkpoints")
 manager = ConnectionManager()
 
 
@@ -686,6 +730,7 @@ async def start_session(req: StartRequest):
         config["include_marketing_agent"] = default_include_marketing_agent(req.mode)
 
     session = session_manager.create_session()
+    config.update(artifact_run_id=session.session_id, transcript_dir=str(TRANSCRIPTS_DIR), final_dir=str(FINAL_DIR), pipeline_dir=str(PIPELINES_DIR))
 
     # Start session in background thread
     thread = threading.Thread(
@@ -735,9 +780,23 @@ async def continue_session(req: ContinueRequest):
     if snapshot and snapshot.get("active"):
         return JSONResponse({"error": "Session already active"}, status_code=400)
 
+    if not session_manager.reserve_continuation(session_id):
+        return JSONResponse({"error": "Session already active"}, status_code=409)
     orchestrator = session_manager.get_orchestrator(session_id)
-    if not orchestrator:
-        return JSONResponse({"error": "No session to continue. Start one first."}, status_code=400)
+    if orchestrator is None:
+        checkpoint = snapshot.get("checkpoint_path") if snapshot else None
+        if checkpoint is None:
+            session_manager.mark_active(session_id, False)
+            return JSONResponse({"error": "No saved checkpoint to continue."}, status_code=400)
+        try:
+            orchestrator = SessionOrchestrator.from_checkpoint(checkpoint,
+                lambda event, payload: emit_event(session_id, event, payload),
+                runtime_config=get_runtime_config(),
+                output_dirs={"transcript_dir": str(TRANSCRIPTS_DIR), "final_dir": str(FINAL_DIR), "pipeline_dir": str(PIPELINES_DIR)})
+            session_manager.set_orchestrator(session_id, orchestrator)
+        except Exception:
+            session_manager.mark_active(session_id, False)
+            return JSONResponse({"error": "Saved checkpoint could not be opened. It was preserved."}, status_code=409)
 
     thread = threading.Thread(
         target=continue_session_thread,
@@ -775,9 +834,15 @@ async def get_status(request: Request):
         ]
         diagnostics = orch.build_diagnostics_payload()
 
+    recovered = snapshot.get("recovered_metadata") if snapshot else None
+    if recovered and orch is None:
+        config = recovered["config"]
+        story_state = recovered["story_state"]
+
     return {
         "session_id": snapshot.get("session_id") if snapshot else None,
         "active": snapshot.get("active", False) if snapshot else False,
+        "recovered": bool(recovered),
         "config": config,
         "mode_info": STORY_MODES.get(config.get("mode", "horror"), {}),
         "story_state": story_state,

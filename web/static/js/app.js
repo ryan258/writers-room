@@ -1274,6 +1274,11 @@ async function rehydrateSessionState() {
       }
     }
     renderDiagnostics(status.diagnostics || {});
+    if (status.recovered) {
+      showContinueControls();
+      if (status.story_state) updateStoryStatePanel(status.story_state);
+      showSessionNote("Recovered saved contributions. Continue starts a new round using current agents; interrupted requests are not replayed.");
+    }
 
     if (currentSessionId && connectedSessionId !== currentSessionId) {
       reconnectSocket();
