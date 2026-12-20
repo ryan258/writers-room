@@ -62,6 +62,23 @@ textarea {
   display: none !important;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+:is(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
 .masthead {
   padding: 32px 24px 0;
 }
@@ -163,6 +180,10 @@ textarea {
   max-width: 36ch;
   color: var(--text-muted);
   font-size: 0.95rem;
+}
+
+.workspace__side .panel-heading {
+  flex-direction: column;
 }
 
 .launchpad {
@@ -320,7 +341,8 @@ input[type="number"] {
 .prompt-input:focus,
 .notes-input:focus,
 input[type="number"]:focus {
-  outline: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
   border-color: rgba(166, 172, 205, 0.55);
   box-shadow: inset 0 0 0 1px rgba(166, 172, 205, 0.28);
 }
@@ -421,6 +443,62 @@ input[type="number"]:focus {
   color: var(--text-primary);
 }
 
+.recovered-panel {
+  padding: 28px;
+}
+
+.recovered-settings,
+.recovered-help {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.recovered-writing,
+.saved-work-list {
+  display: grid;
+  gap: 14px;
+  padding: 0;
+  margin: 20px 0 0;
+  list-style: none;
+}
+
+.recovered-turn,
+.saved-work-list > li {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.recovered-turn h3 {
+  margin: 0 0 10px;
+  color: var(--text-secondary);
+  font-size: 1rem;
+}
+
+.recovered-turn__text {
+  margin: 0;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.saved-work-list > li > a {
+  display: inline-block;
+  font-weight: 600;
+}
+
+.saved-work-list p {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+}
+
+.saved-work-list code {
+  color: var(--text-primary);
+  white-space: normal;
+}
+
 .continue-controls {
   display: flex;
   align-items: center;
@@ -434,8 +512,10 @@ input[type="number"]:focus {
   color: var(--text-secondary);
 }
 
-.continue-rounds-input {
-  width: 56px;
+.continue-controls input[type="number"] {
+  flex: 0 0 72px;
+  width: 72px;
+  min-width: 72px;
   padding: 6px 8px;
   border-radius: 8px;
   border: 1px solid rgba(166, 172, 205, 0.25);
@@ -837,7 +917,6 @@ input[type="number"]:focus {
 .artifact-links__list a:focus-visible {
   border-color: rgba(235, 210, 190, 0.28);
   background: rgba(24, 20, 18, 0.78);
-  outline: none;
 }
 
 .artifact-links__list .artifact-links__label {
@@ -922,6 +1001,7 @@ input[type="number"]:focus {
   .launchpad,
   .feed-panel,
   .roster-panel,
+  .recovered-panel,
   .story-state-panel,
   .diagnostics-panel,
   .artifacts-panel,
@@ -937,6 +1017,15 @@ input[type="number"]:focus {
   .header-nav {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .continue-controls {
+    flex-wrap: wrap;
+  }
+
+  .continue-button {
+    flex-basis: 100%;
+    margin-left: 0;
   }
 
   .control-row,
@@ -956,5 +1045,15 @@ input[type="number"]:focus {
   .leaderboard-score,
   .leaderboard-history {
     text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

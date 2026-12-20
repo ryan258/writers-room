@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Saved work — Writers Room</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}?v={{ asset_version }}">
+</head>
+<body>
+    <header class="masthead">
+        <div class="masthead__frame">
+            <div class="masthead__copy">
+                <div class="eyebrow">Writers Room</div>
+                <h1>Saved work</h1>
+                <p class="lede">Find your rooms and exports after a restart. Opening a room reads its saved writing; Continue explicitly starts a new round.</p>
+            </div>
+            <nav class="header-nav" aria-label="Primary">
+                <a href="/">Studio</a>
+                <a href="/saved" aria-current="page">Saved work</a>
+                <a href="/agents">Custom Agents</a>
+            </nav>
+        </div>
+    </header>
+    <main class="page-shell">
+        <section class="panel launchpad" aria-labelledby="saved-rooms-heading">
+            <div class="panel-heading">
+                <div>
+                    <div class="eyebrow">Recovery</div>
+                    <h2 id="saved-rooms-heading">Saved rooms</h2>
+                </div>
+                <p>Accepted contributions are kept in checkpoints. Interrupted requests are never replayed automatically.</p>
+            </div>
+            {% if recovery_issue_count %}
+            <p role="status">{{ recovery_issue_count }} saved room{{ 's' if recovery_issue_count != 1 else '' }} could not be read; the checkpoint files were preserved. Keep the originals for recovery.</p>
+            {% endif %}
+            {% if rooms %}
+            <ul class="saved-work-list">
+                {% for room in rooms %}
+                <li>
+                    <a href="/?session_id={{ room.session_id }}">{{ room.prompt }}</a>
+                    <p>{{ room.mode | replace('-', ' ') | title }} · {{ room.word_count }} words · Round {{ room.round_count }} · {{ 'Live' if room.active else 'Saved · inactive' }}</p>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <div class="empty-state">
+                <h3>No saved rooms yet.</h3>
+                <p>New sessions save checkpoints as contributions are accepted. Older exports below remain on disk, even when they have no checkpoint to continue.</p>
+            </div>
+            {% endif %}
+        </section>
+        <section class="panel launchpad" aria-labelledby="saved-exports-heading">
+            <div class="panel-heading">
+                <div>
+                    <div class="eyebrow">On disk</div>
+                    <h2 id="saved-exports-heading">Existing exports</h2>
+                </div>
+                <p>{{ exports | length }} file{{ 's' if exports | length != 1 else '' }} found</p>
+            </div>
+            <p>This inventory lists filenames and dates only. Original files stay in the project's <code>transcripts/</code>, <code>final/</code>, and <code>pipelines/</code> folders. Use your IDE or file manager to open them.</p>
+            {% if exports %}
+            <ul class="saved-work-list">
+                {% for export in exports %}
+                <li>
+                    <code>{{ export.relative_path }}</code>
+                    <p>{{ export.kind }} · {{ export.size_bytes }} bytes · <time datetime="{{ export.modified_at.isoformat() }}">{{ export.modified_at.strftime('%Y-%m-%d %H:%M UTC') }}</time></p>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p>No exports found in these folders.</p>
+            {% endif %}
+        </section>
+    </main>
+</body>
+</html>

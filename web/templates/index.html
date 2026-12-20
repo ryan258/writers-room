@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Writers Room Studio</title>
-    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}?v={{ asset_version }}">
 </head>
 <body>
     <header class="masthead">
@@ -20,6 +20,7 @@
             </div>
             <nav class="header-nav" aria-label="Primary">
                 <a href="/">Studio</a>
+                <a href="/saved">Saved work</a>
                 <a href="/agents">Custom Agents</a>
             </nav>
         </div>
@@ -48,6 +49,7 @@
                     class="mode-card {% if key == default_mode %}is-active{% endif %}"
                     data-mode="{{ key }}"
                     type="button"
+                    aria-pressed="{{ 'true' if key == default_mode else 'false' }}"
                 >
                     <span class="mode-card__name">{{ mode.name }}</span>
                     <span class="mode-card__description">{{ mode.description }}</span>
@@ -151,6 +153,7 @@
                     <button class="continue-button" onclick="continueSession()">Continue the session</button>
                 </div>
                 <div class="session-note hidden" id="session-note"></div>
+                <div class="visually-hidden" id="session-feedback" role="status" aria-live="polite" aria-atomic="true"></div>
             </div>
         </section>
 
@@ -163,6 +166,19 @@
                         <div id="status-detail">Choose a mode, frame the premise, and launch the room.</div>
                     </div>
                 </div>
+
+                <section class="panel recovered-panel hidden" id="recovered-panel" aria-labelledby="recovered-heading">
+                    <div class="panel-heading">
+                        <div>
+                            <div class="eyebrow">Read-only recovery</div>
+                            <h2 id="recovered-heading">Saved writing</h2>
+                        </div>
+                        <p id="recovered-count"></p>
+                    </div>
+                    <p class="recovered-settings" id="recovered-settings"></p>
+                    <p class="recovered-help">Continue uses the saved room settings with current agents. The launch controls let you prepare a new room.</p>
+                    <ol class="recovered-writing" id="recovered-writing"></ol>
+                </section>
 
                 <section class="panel feed-panel">
                     <div class="panel-heading">
@@ -324,6 +340,6 @@
             defaultMode: "{{ default_mode }}"
         };
     </script>
-    <script src="{{ url_for('static', path='js/app.js') }}"></script>
+    <script src="{{ url_for('static', path='js/app.js') }}?v={{ asset_version }}"></script>
 </body>
 </html>

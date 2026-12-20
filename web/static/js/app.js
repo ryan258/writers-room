@@ -38,6 +38,12 @@ const modePresets = {
   },
 };
 
+const SESSION_ID_STORAGE_KEY = "writers-room.session-id";
+const LAST_EVENT_ID_PREFIX = "writers-room.last-event-id";
+const SESSION_ID_PATTERN = /^[0-9a-f]{32}$/;
+const requestedSessionId = new URLSearchParams(window.location.search).get("session_id");
+const storedSessionId = readStoredValue(SESSION_ID_STORAGE_KEY);
+
 let socket = null;
 let sessionActive = false;
 let audioQueue = [];
@@ -46,13 +52,41 @@ let reconnectTimer = null;
 let reconnectAttempts = 0;
 let voiceAvailable = true;
 let currentMode = boot.defaultMode || "dnd";
-let currentSessionId = window.localStorage.getItem("writers-room.session-id") || "";
+let invalidSessionLink = requestedSessionId !== null
+  && !SESSION_ID_PATTERN.test(requestedSessionId);
+let currentSessionId = requestedSessionId !== null
+  ? (invalidSessionLink ? "" : requestedSessionId)
+  : (SESSION_ID_PATTERN.test(storedSessionId || "") ? storedSessionId : "");
 let connectedSessionId = "";
 let skipNextCloseReconnect = false;
+let viewingRecoveredSession = false;
+let restoredSessionId = "";
 const MAX_RECONNECT_DELAY_MS = 5000;
-const SESSION_ID_STORAGE_KEY = "writers-room.session-id";
-const LAST_EVENT_ID_PREFIX = "writers-room.last-event-id";
 const SERIOUS_MARKETING_OFF_MODES = new Set(["horror", "noir", "literary", "sci-fi"]);
+
+function readStoredValue(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredValue(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // The selected room still works when browser storage is unavailable.
+  }
+}
+
+function removeStoredValue(key) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Storage is optional; keep the current selection in memory.
+  }
+}
 
 function currentModeInfo() {
   return modeCatalog[currentMode] || modeCatalog.horror || {};
@@ -63,26 +97,32 @@ function eventCursorKey(sessionId) {
 }
 
 function setCurrentSessionId(sessionId) {
+  const previousSessionId = currentSessionId;
   currentSessionId = sessionId || "";
   if (currentSessionId) {
-    window.localStorage.setItem(SESSION_ID_STORAGE_KEY, currentSessionId);
+    writeStoredValue(SESSION_ID_STORAGE_KEY, currentSessionId);
+    if (requestedSessionId !== null && previousSessionId !== currentSessionId) {
+      const selectedUrl = new URL(window.location.href);
+      selectedUrl.searchParams.set("session_id", currentSessionId);
+      window.history.replaceState(null, "", selectedUrl);
+    }
     return;
   }
-  window.localStorage.removeItem(SESSION_ID_STORAGE_KEY);
+  removeStoredValue(SESSION_ID_STORAGE_KEY);
 }
 
 function clearLastEventId(sessionId = currentSessionId) {
   if (!sessionId) {
     return;
   }
-  window.localStorage.removeItem(eventCursorKey(sessionId));
+  removeStoredValue(eventCursorKey(sessionId));
 }
 
 function getLastEventId(sessionId = currentSessionId) {
   if (!sessionId) {
     return null;
   }
-  const rawValue = window.localStorage.getItem(eventCursorKey(sessionId));
+  const rawValue = readStoredValue(eventCursorKey(sessionId));
   if (!rawValue) {
     return null;
   }
@@ -98,7 +138,7 @@ function rememberLastEventId(eventId, sessionId = currentSessionId) {
   if (current !== null && eventId <= current) {
     return;
   }
-  window.localStorage.setItem(eventCursorKey(sessionId), String(eventId));
+  writeStoredValue(eventCursorKey(sessionId), String(eventId));
 }
 
 function sessionAwarePath(path, sessionId = currentSessionId) {
@@ -125,7 +165,7 @@ function reconnectSocket() {
 }
 
 function initSocket() {
-  if (!currentSessionId) {
+  if (!currentSessionId || viewingRecoveredSession) {
     return;
   }
 
@@ -245,12 +285,22 @@ function showSessionNote(message, links = []) {
       const link = document.createElement("a");
       link.href = entry.href;
       link.textContent = entry.label || "Open";
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
+      if (!entry.sameTab) {
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      }
       note.appendChild(link);
     });
 
   note.classList.remove("hidden");
+  announceFeedback(message);
+}
+
+function announceFeedback(message) {
+  const feedback = document.getElementById("session-feedback");
+  if (feedback && feedback.textContent !== message) {
+    feedback.textContent = message;
+  }
 }
 
 function defaultMarketingToggleForMode(mode) {
@@ -467,16 +517,17 @@ function updateStatusBanner(active, title = "", detail = "") {
     return;
   }
 
-  if (active) {
-    banner.classList.add("active");
-    titleEl.textContent = title || "Session live";
-    detailEl.textContent = detail || "The room is working.";
-    return;
+  const nextTitle = title || (active ? "Session live" : "Studio idle");
+  const nextDetail = detail || (active
+    ? "The room is working."
+    : "Choose a mode, frame the premise, and launch the room.");
+  const changed = titleEl.textContent !== nextTitle;
+  banner.classList.toggle("active", active);
+  titleEl.textContent = nextTitle;
+  detailEl.textContent = nextDetail;
+  if (changed) {
+    announceFeedback(`${nextTitle}. ${nextDetail}`);
   }
-
-  banner.classList.remove("active");
-  titleEl.textContent = "Studio idle";
-  detailEl.textContent = "Choose a mode, frame the premise, and launch the room.";
 }
 
 function syncProducerControls() {
@@ -556,7 +607,9 @@ function updateModeSelection(mode) {
   document.getElementById("mode").value = currentMode;
 
   document.querySelectorAll(".mode-card").forEach((card) => {
-    card.classList.toggle("is-active", card.dataset.mode === currentMode);
+    const selected = card.dataset.mode === currentMode;
+    card.classList.toggle("is-active", selected);
+    card.setAttribute("aria-pressed", String(selected));
   });
 
   const producerEnabled = document.getElementById("producer-enabled");
@@ -623,6 +676,96 @@ function updateModeSelection(mode) {
   applyModeCopy();
   syncProducerControls();
   setStartButtonState(sessionActive);
+}
+
+function restoreSavedSettings(status) {
+  if (restoredSessionId === status.session_id) {
+    return;
+  }
+
+  const config = status.config || {};
+  updateModeSelection(config.mode);
+  document.getElementById("prompt").value = typeof config.prompt === "string"
+    ? config.prompt : status.story_state?.premise || "";
+  document.getElementById("notes").value = typeof config.notes === "string" ? config.notes : "";
+  document.getElementById("rounds").value = Number.isInteger(config.rounds)
+    && config.rounds >= 1 && config.rounds <= 10 ? config.rounds : 3;
+  document.getElementById("temperature").value = Number.isFinite(config.temperature)
+    && config.temperature >= 0 && config.temperature <= 2 ? config.temperature : 0.9;
+
+  const dnd = currentMode === "dnd";
+  const values = {
+    "producer-enabled": dnd ? false : config.producer_enabled ?? true,
+    "fire-worst": dnd ? false : config.fire_worst ?? false,
+    "voice-enabled": config.voice_enabled ?? false,
+    "include-custom-agents": dnd ? false : config.include_custom_agents ?? true,
+    "include-marketing-agent": dnd ? true
+      : config.include_marketing_agent ?? defaultMarketingToggleForMode(currentMode),
+    "produce-final-draft": dnd ? false : config.produce_final_draft ?? false,
+  };
+  Object.entries(values).forEach(([id, value]) => {
+    document.getElementById(id).checked = value === true;
+  });
+  syncProducerControls();
+  restoredSessionId = status.session_id;
+}
+
+function renderRecoveredWriting(status) {
+  const panel = document.getElementById("recovered-panel");
+  const list = document.getElementById("recovered-writing");
+  if (!panel || !list) {
+    return;
+  }
+  list.textContent = "";
+  panel.classList.toggle("hidden", !status?.recovered);
+  if (!status?.recovered) {
+    return;
+  }
+
+  const config = status.config || {};
+  const settings = [];
+  if (typeof config.mode === "string") {
+    settings.push(modeCatalog[config.mode]?.name || config.mode);
+  }
+  if (Number.isInteger(config.rounds)) {
+    settings.push(`Planned rounds: ${config.rounds}`);
+  }
+  if (Number.isFinite(config.temperature)) {
+    settings.push(`Creativity ${config.temperature}`);
+  }
+  [
+    ["Producer", "producer_enabled"], ["Voice", "voice_enabled"],
+    ["Custom agents", "include_custom_agents"], ["Marketing", "include_marketing_agent"],
+    ["Final draft", "produce_final_draft"],
+  ].forEach(([label, key]) => {
+    if (typeof config[key] === "boolean") {
+      settings.push(`${label} ${config[key] ? "on" : "off"}`);
+    }
+  });
+  if (typeof config.model === "string" && config.model) {
+    settings.push(`Model: ${config.model}`);
+  }
+  document.getElementById("recovered-settings").textContent = settings.join(" · ");
+
+  const segments = Array.isArray(status.story_state?.story_segments)
+    ? status.story_state.story_segments.filter((segment) => segment && typeof segment.content === "string")
+    : [];
+  document.getElementById("recovered-count").textContent = segments.length
+    ? `${segments.length} accepted contribution${segments.length === 1 ? "" : "s"} saved.`
+    : "This saved room has no accepted contributions yet.";
+  segments.forEach((segment) => {
+    const item = document.createElement("li");
+    item.className = "recovered-turn";
+    const heading = document.createElement("h3");
+    const author = typeof segment.author === "string" ? segment.author : "Writer";
+    heading.textContent = Number.isInteger(segment.round_num)
+      ? `${author} · Round ${segment.round_num}` : author;
+    const writing = document.createElement("p");
+    writing.className = "recovered-turn__text";
+    writing.textContent = segment.content;
+    item.append(heading, writing);
+    list.appendChild(item);
+  });
 }
 
 function updateStoryStatePanel(state) {
@@ -872,6 +1015,9 @@ function clearPreviousSession() {
   document.getElementById("story-state-panel").classList.add("hidden");
   clearDiagnostics();
   clearArtifactLinks();
+  renderRecoveredWriting(null);
+  viewingRecoveredSession = false;
+  restoredSessionId = "";
 }
 
 function clearDiagnostics() {
@@ -1208,9 +1354,37 @@ function handleEvent(eventName, data) {
   }
 }
 
+function showUnavailableRoom(message) {
+  setCurrentSessionId("");
+  sessionActive = false;
+  clearPreviousSession();
+  if (reconnectTimer) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (socket) {
+    socket.close();
+  }
+  setStartButtonState(false);
+  updateStatusBanner(false, "Saved room unavailable", "Choose a room from Saved work or start a new room.");
+  showSessionNote(message, [
+    { href: "/saved", label: "Choose saved work", sameTab: true },
+  ]);
+}
+
 async function rehydrateSessionState() {
+  if (invalidSessionLink) {
+    invalidSessionLink = false;
+    showUnavailableRoom("This saved room link is invalid. Choose a room from Saved work.");
+    return;
+  }
   try {
     const response = await fetch(sessionAwarePath("/api/status"));
+    if (response.status === 404) {
+      const data = await response.json().catch(() => ({}));
+      showUnavailableRoom(data.error || "Saved room not found.");
+      return;
+    }
     if (!response.ok) {
       throw new Error(`Status request failed with ${response.status}`);
     }
@@ -1229,14 +1403,18 @@ async function rehydrateSessionState() {
       setCurrentSessionId("");
     }
     sessionActive = Boolean(status.active);
+    viewingRecoveredSession = Boolean(status.recovered) && !sessionActive;
 
-    if (status.config && status.config.mode) {
+    if (viewingRecoveredSession) {
+      restoreSavedSettings(status);
+    } else if (status.config && status.config.mode) {
       updateModeSelection(status.config.mode);
     } else {
       updateModeSelection(currentMode);
     }
 
     if (sessionActive) {
+      renderRecoveredWriting(null);
       setStartButtonState(true);
       updateStatusBanner(
         true,
@@ -1255,7 +1433,9 @@ async function rehydrateSessionState() {
     }
 
     setStartButtonState(false);
-    updateStatusBanner(false);
+    if (!viewingRecoveredSession) {
+      updateStatusBanner(false);
+    }
 
     {
       const artifactState = {
@@ -1273,11 +1453,15 @@ async function rehydrateSessionState() {
         clearSessionNote();
       }
     }
-    renderDiagnostics(status.diagnostics || {});
-    if (status.recovered) {
+    renderRecoveredWriting(status);
+    if (viewingRecoveredSession) {
+      clearDiagnostics();
       showContinueControls();
       if (status.story_state) updateStoryStatePanel(status.story_state);
-      showSessionNote("Recovered saved contributions. Continue starts a new round using current agents; interrupted requests are not replayed.");
+      updateStatusBanner(false, "Saved room recovered", "Read your saved writing below. Continue starts a new round when you choose.");
+      showSessionNote("Saved writing is ready to review. Continue uses this room's saved settings with current agents.");
+    } else {
+      renderDiagnostics(status.diagnostics || {});
     }
 
     if (currentSessionId && connectedSessionId !== currentSessionId) {
@@ -1285,6 +1469,9 @@ async function rehydrateSessionState() {
     }
   } catch (error) {
     console.error("Failed to rehydrate session state:", error);
+    showSessionNote("The room's status could not be loaded. Check the local server and reload to try again.", [
+      { href: "/saved", label: "Open saved work", sameTab: true },
+    ]);
   }
 }
 
@@ -1405,6 +1592,8 @@ async function continueSession() {
     if (!response.ok) {
       throw new Error(data.error || "Failed to continue session");
     }
+    viewingRecoveredSession = false;
+    reconnectSocket();
   } catch (error) {
     console.error("Failed to continue session:", error);
     setStartButtonState(false);

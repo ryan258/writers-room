@@ -1,7 +1,6 @@
 import os
 import importlib
 import importlib.util
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -17,6 +16,36 @@ from lib.custom_agents import CustomAgentManager
 
 os.environ.setdefault("WRITERS_ROOM_SKIP_API_VALIDATION", "1")
 os.environ.setdefault("OPENROUTER_API_KEY", "sk-or-v1-test-token")
+
+
+@pytest.fixture(autouse=True)
+def isolated_web_app_data(monkeypatch, tmp_path):
+    """Keep this module's app imports and artifact routes off real saved work."""
+    import dotenv
+    import lib.custom_agents as custom_agents
+
+    data_dir = tmp_path / "web-data"
+    monkeypatch.setenv("WRITERS_ROOM_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("WRITERS_ROOM_SKIP_API_VALIDATION", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test-token")
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *args, **kwargs: False)
+    monkeypatch.setattr(custom_agents, "AGENTS_DIR", data_dir / "agents")
+
+    # The first import reads these roots; later tests may share a cached module.
+    web = importlib.import_module("web.app")
+    for name, path in {
+        "DATA_DIR": data_dir,
+        "TRANSCRIPTS_DIR": data_dir / "transcripts",
+        "FINAL_DIR": data_dir / "final",
+        "PIPELINES_DIR": data_dir / "pipelines",
+    }.items():
+        monkeypatch.setattr(web, name, path)
+    monkeypatch.setattr(web, "session_manager", web.SessionManager(
+        checkpoint_dir=data_dir / "transcripts" / ".checkpoints",
+    ))
+    monkeypatch.setattr(web, "manager", web.ConnectionManager(event_buffer_size=16))
+    monkeypatch.setattr(web, "custom_agent_manager", CustomAgentManager(data_dir / "agents"))
+    return data_dir
 
 
 def fresh_web_app_module(
@@ -42,7 +71,7 @@ def fresh_web_app_module(
     monkeypatch.setattr(
         web_app_module,
         "custom_agent_manager",
-        CustomAgentManager(Path(tempfile.mkdtemp())),
+        CustomAgentManager(web_app_module.DATA_DIR / "agents"),
     )
     return web_app_module
 

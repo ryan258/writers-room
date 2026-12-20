@@ -6,7 +6,7 @@
     <title>Custom Agents - Writers Room</title>
     <link
       rel="stylesheet"
-      href="{{ url_for('static', path='css/style.css') }}"
+      href="{{ url_for('static', path='css/style.css') }}?v={{ asset_version }}"
     />
     <style>
       .agents-container {
@@ -275,6 +275,7 @@
       <h1>CUSTOM AGENTS</h1>
       <p>Create your own collaborative writers</p>
       <nav class="header-nav">
+        <a href="/saved">Saved work</a>
         <a href="/">Home</a>
         <a href="/agents">Custom Agents</a>
       </nav>

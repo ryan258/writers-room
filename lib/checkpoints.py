@@ -30,7 +30,9 @@ def read_checkpoint(path: Path) -> dict:
             raise ValueError("Invalid checkpoint round")
         if "name" in turn and not isinstance(turn["name"], str):
             raise ValueError("Invalid checkpoint writer")
-    restore_story_state(data.get("story_state"))
+    # Accepted segments are the source of truth; cached counts may be stale.
+    # Normalize only the returned value, preserving the original file bytes.
+    data["story_state"] = restore_story_state(data.get("story_state")).to_dict()
     scores = data.get("agent_scores")
     feedback = data.get("producer_feedback")
     if not isinstance(scores, dict) or not isinstance(feedback, list):

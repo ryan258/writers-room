@@ -40,6 +40,7 @@ from lib.events import EventSeverity, build_error_payload
 from lib.personalities import STORY_MODES, DEFAULT_MODEL, default_include_marketing_agent
 from lib.session import SessionOrchestrator, SessionEvent
 from lib.checkpoints import read_checkpoint
+from lib.saved_work import list_saved_exports
 from lib.voice import get_voice_manager
 
 
@@ -132,14 +133,18 @@ class SessionManager:
         self._completed_session_retention_seconds = completed_session_retention_seconds
         self._stale_session_timeout_seconds = stale_session_timeout_seconds
         self._thread_join_timeout_seconds = thread_join_timeout_seconds
+        self.recovery_issue_count = 0
         recoveries = []
-        if checkpoint_dir is not None and checkpoint_dir.is_dir():
+        if checkpoint_dir is not None and (checkpoint_dir.is_symlink() or checkpoint_dir.parent.is_symlink()):
+            self.recovery_issue_count += 1
+        elif checkpoint_dir is not None and checkpoint_dir.is_dir():
             for path in checkpoint_dir.glob("*.json"):
                 try:
                     data = read_checkpoint(path)
                     recoveries.append((path.stat().st_mtime_ns, path, data))
                 except (OSError, ValueError, TypeError):
                     # Preserve damaged/unrecognized files without attempting a repair.
+                    self.recovery_issue_count += 1
                     continue
         for _, path, data in sorted(recoveries, key=lambda item: (item[0], item[1].name)):
             record = SessionRecord(session_id=path.stem, checkpoint_path=path,
@@ -154,6 +159,30 @@ class SessionManager:
             self._sessions[session_id] = record
             self._latest_session_id = session_id
         return record
+
+    def list_saved_sessions(self) -> List[Dict[str, Any]]:
+        """Summarize available rooms without restoring clients or starting work."""
+        summaries = []
+        with self._lock:
+            for record in reversed(list(self._sessions.values())):
+                orch = record.orchestrator
+                checkpoint = getattr(orch, "checkpoint_path", None) or record.checkpoint_path
+                if not record.active and (checkpoint is None or not checkpoint.is_file()):
+                    continue
+                recovered = record.recovered_metadata or {}
+                config = orch.config if orch else recovered.get("config", {})
+                state = (orch.story_manager.get_state().to_dict()
+                         if orch and orch.story_manager else recovered.get("story_state", {}))
+                summaries.append({
+                    "session_id": record.session_id,
+                    "prompt": state.get("premise") or config.get("prompt") or "Untitled room",
+                    "mode": config.get("mode", "horror"),
+                    "active": record.active,
+                    "recovered": bool(record.recovered_metadata),
+                    "word_count": state.get("word_count", 0),
+                    "round_count": state.get("round_count", 0),
+                })
+        return summaries
 
     def _resolve_session_id_locked(self, session_id: Optional[str]) -> Optional[str]:
         if session_id is not None:
@@ -602,7 +631,11 @@ def emit_event(session_id: str, event: str, data: Dict[str, Any]) -> None:
 
 
 def render_template(request: Request, template_name: str, context: Optional[Dict[str, Any]] = None):
-    template_context = {"request": request}
+    asset_version = max(
+        (WEB_DIR / "static" / path).stat().st_mtime_ns
+        for path in ("css/style.css", "js/app.js")
+    )
+    template_context = {"request": request, "asset_version": asset_version}
     if context:
         template_context.update(context)
 
@@ -706,6 +739,16 @@ async def index(request: Request):
 async def agents_page(request: Request):
     """Render the custom agents UI."""
     return render_template(request, "agents.html")
+
+
+@app.get("/saved")
+async def saved_work_page(request: Request):
+    """Show recovery links and export metadata; never serve historical file contents."""
+    return render_template(request, "saved.html", {
+        "rooms": session_manager.list_saved_sessions(),
+        "exports": list_saved_exports(DATA_DIR),
+        "recovery_issue_count": session_manager.recovery_issue_count,
+    })
 
 
 @app.post("/api/start")
@@ -814,6 +857,10 @@ async def continue_session(req: ContinueRequest):
 async def get_status(request: Request):
     """Get current session status."""
     snapshot = get_session_snapshot_for_request(request)
+    if snapshot is None and get_requested_session_id(request):
+        return JSONResponse({
+            "error": "Saved room not found. Choose a room from Saved work or start a new room.",
+        }, status_code=404)
     story_state = None
     config = {}
     agent_roster = []
