@@ -171,3 +171,18 @@ web app uses one local process; concurrent server processes sharing a data folde
 are not supported. Set `WRITERS_ROOM_DATA_DIR` for an isolated/recovery data root.
 CLI/library recovery is available via `SessionOrchestrator.from_checkpoint(...)`
 with the current runtime configuration, followed by explicit `resume(rounds)`.
+
+### Find saved work
+
+Open **Saved work** in the Studio navigation (`/saved`) to select a checkpointed
+room. Its accepted writing and saved settings are shown for review while the room
+stays inactive. **Continue** uses those settings with the current agents and
+starts the next new round; the launch controls prepare a separate new room.
+Opening a saved-work link takes precedence over the browser's previous selection.
+
+The same page inventories existing transcripts, HTML briefs, final drafts and
+pipeline indexes by filename and date. Older exports without a checkpoint remain
+available in the original folders through your IDE or file manager; the inventory
+does not read, rewrite or rehost their contents. Unreadable checkpoints are
+reported and preserved rather than repaired or deleted. Browser storage is
+optional, so recovery links also work when local storage is unavailable.
