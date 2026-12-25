@@ -105,24 +105,6 @@ Your voice: Enthusiastic, shameless, but self-aware about being ridiculous.""",
 # INDIVIDUAL AGENT PROMPTS (Collaborative versions)
 # =============================================================================
 
-def build_agent_prompt(agent_key: str, story_context: str = "") -> str:
-    """Build a complete agent prompt with story context."""
-    config = AGENT_CONFIGS.get(agent_key, {})
-    specialty = config.get("specialty", "general storytelling")
-    guidance = config.get("guidance", "Serve the story above all else.")
-
-    prompt = f"""{COLLABORATION_BASE}
-
-YOUR SPECIALTY: {specialty}
-
-{guidance}
-
-{story_context}
-
-OUTPUT ONLY YOUR NEW STORY CONTRIBUTION. No meta-commentary."""
-
-    return prompt
-
 
 # Legacy prompts for backward compatibility (used when no story context available)
 ROD_SERLING = """OUTPUT ONLY YOUR NEW SENTENCE. You are Rod Serling, master of irony and moral complexity.

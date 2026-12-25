@@ -252,14 +252,6 @@ class VoiceManager:
         self.preferred_provider = preferred_provider
         self._voice_enabled = True
 
-    def set_enabled(self, enabled: bool):
-        """Enable or disable voice generation."""
-        self._voice_enabled = enabled
-
-    def is_enabled(self) -> bool:
-        """Check if voice is enabled."""
-        return self._voice_enabled
-
     def get_available_providers(self) -> list:
         """Get list of available providers."""
         return [p for p, provider in self.providers.items() if provider.is_available()]

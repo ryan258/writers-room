@@ -1,7 +1,6 @@
 """Synthetic process-stop recovery; no providers or real session folders."""
 import asyncio
 import json
-from pathlib import Path
 import pytest
 from lib.agents import AgentResult
 from lib.config import RuntimeConfig

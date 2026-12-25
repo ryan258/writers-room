@@ -5,7 +5,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from .story_state import StoryAct, StorySegment, StoryState
+from .story_state import StoryAct, StoryState
 
 CONFIG_KEYS = frozenset({"prompt", "notes", "mode", "rounds", "temperature", "model", "producer_enabled", "fire_worst", "voice_enabled", "include_custom_agents", "include_marketing_agent", "produce_final_draft"})
 

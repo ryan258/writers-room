@@ -192,28 +192,6 @@ class StoryStateManager:
             if self.state.tension_level >= 7:
                 self.state.advance_act()
 
-    def get_agent_guidance(self, agent_specialty: str) -> str:
-        """Generate specific guidance for an agent based on current pacing needs."""
-        needs = self.state.get_story_needs()
-        mode_context = self._get_mode_guidance()
-
-        guidance_lines = [
-            f"Story Mode: {self.state.mode.upper()}",
-            mode_context,
-            "",
-            "What the story needs now:",
-        ]
-
-        for need in needs[:2]:
-            guidance_lines.append(f"  - {need}")
-
-        guidance_lines.append("")
-        guidance_lines.append(f"Your specialty is: {agent_specialty}")
-        guidance_lines.append("Use your specialty IF it serves the story's needs.")
-        guidance_lines.append("If not, focus on what the story actually needs right now.")
-
-        return "\n".join(guidance_lines)
-
     def _get_mode_guidance(self) -> str:
         """Get mode-specific atmosphere guidance."""
         mode_guides = {
@@ -246,9 +224,3 @@ Evaluation Focus for {self.state.mode} mode:
     def get_state(self) -> StoryState:
         """Get the current story state."""
         return self.state
-
-    def set_mode(self, mode: str):
-        """Change the story mode."""
-        valid_modes = ["horror", "noir", "comedy", "sci-fi", "literary", "fantasy", "dnd"]
-        if mode.lower() in valid_modes:
-            self.state.mode = mode.lower()

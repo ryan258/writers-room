@@ -126,22 +126,6 @@ def parse_producer_scores(producer_response: str, agent_names: List[str]) -> Dic
 
     return scores
 
-
-def complete_producer_scores(
-    scores: Optional[Dict[str, int]],
-    agent_names: List[str],
-) -> Dict[str, int]:
-    """Return one bounded score per active agent for a round."""
-    source = scores or {}
-    normalized: Dict[str, int] = {}
-    for agent_name in agent_names:
-        value = source.get(agent_name)
-        if isinstance(value, (int, float)):
-            normalized[agent_name] = max(1, min(10, int(value)))
-        else:
-            normalized[agent_name] = 5
-    return normalized
-
 class SessionOrchestrator:
     def __init__(
         self,
